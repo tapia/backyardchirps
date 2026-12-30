@@ -47,9 +47,17 @@ class AudioRecorder:
         return self
 
     def __exit__(self, *_: object) -> None:
-        if self._stream:
+        if not self._stream:
+            return
+        # Closing a stream whose device has been unplugged fails inside PortAudio, and
+        # that is a case the recorder now leaves on purpose: it stops when the microphone
+        # stops sending audio. Letting the failure out here would replace the reason for
+        # stopping with a traceback about the cleanup.
+        try:
             self._stream.stop()
             self._stream.close()
+        except sd.PortAudioError:
+            logger.warning("The audio stream could not be closed. The microphone is most likely gone.")
 
     def next_clip(self, timeout: float = 1.0) -> AudioClip:
         """

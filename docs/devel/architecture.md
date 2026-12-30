@@ -30,6 +30,16 @@ running one holds a copy and compares after every clip, and stops when the two d
 is `Restart=always`, so systemd starts it again with the new values. The knowledge of what is
 cached therefore lives in the recorder, which is the only place that can keep it honest.
 
+Stopping is also how a lost microphone is handled. A USB device that is unplugged, or that drops
+off the bus on its own, takes the audio stream down without raising anything: PortAudio stops
+calling back and the clip queue stays empty, so the process would wait forever while systemd
+still saw a healthy unit. The recorder therefore watches the gap between clips and ends the
+process once `RECORDING["no_audio_timeout"]` seconds pass with none, 60 by default. Opening the
+stream is what finds the device, so the restart is the recovery: if the microphone is still
+missing the next start fails too, and systemd keeps retrying every ten seconds until it returns.
+A quiet garden never reaches the timeout, since clips arrive at one per `step_duration` whether
+or not anything is singing.
+
 ## Local setup
 
 Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), Node.js 18+, and `gettext` for the

@@ -309,6 +309,13 @@ journalctl -u backyardchirps-recorder -n 50 --no-pager
 Usually the microphone. Check it survived a reboot with `arecord -l`, and that the right one
 is chosen under **Settings → Microphone**.
 
+A microphone that disappears while the station is running does not need you. After a minute
+without audio the recorder stops itself and systemd starts it again, which is what reopens the
+device. The journal says `No audio from the microphone`, and the station is recording again
+within seconds of the microphone coming back. Seeing that line often means the device keeps
+dropping off, usually a USB dongle short of power or a bad cable, and that is worth fixing at
+the hardware end.
+
 A station that has never finished the setup wizard is a different case: its recorder is stopped
 on purpose and the journal is empty. Open the site and it takes you back to the wizard.
 

@@ -12,6 +12,7 @@ class _RecordingSettings(TypedDict):
     clip_duration: float
     step_duration: float
     detection_time_buffer_in_minutes: int
+    no_audio_timeout: float
 
 
 class _ClipsSettings(TypedDict):
@@ -72,6 +73,15 @@ RECORDING: _RecordingSettings = {
     # Detections of the same species within the same time block are merged into
     # a single DB record (keeping the highest confidence). Must divide 60 evenly.
     "detection_time_buffer_in_minutes": 3,
+    # Seconds without a single clip before the recorder treats the microphone as gone
+    # and stops. A USB microphone that is unplugged, or that drops off the bus on its
+    # own, takes the audio stream with it without raising anything: the callback simply
+    # stops being called, and the recorder would otherwise wait for it forever.
+    #
+    # A quiet night does not come near this. Audio arrives whether or not anything is
+    # making noise, so clips keep being produced at one per step_duration all night and
+    # are merely reported as empty. No clip at all means no device.
+    "no_audio_timeout": 60.0,
 }
 
 # ---------------------------------------------------------------------------

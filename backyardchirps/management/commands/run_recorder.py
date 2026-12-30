@@ -6,6 +6,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.core.management.base import CommandError
 
 from backyardchirps.features.detections import queries as detection_queries
 from backyardchirps.features.detections.entity import Detection
@@ -65,12 +66,15 @@ class Command(BaseCommand):
             # the first clips are still being recorded and analyzed.
             write_heartbeat(queue_monitor.to_heartbeat())
             last_heartbeat_at = time.monotonic()
+            last_clip_at = time.monotonic()
 
             while self.running:
                 try:
                     clip = recorder.next_clip(timeout=1.0)
                 except queue.Empty:
+                    self._fail_if_the_microphone_is_gone(last_clip_at)
                     continue
+                last_clip_at = time.monotonic()
 
                 # A microphone that comes and goes, a model that chokes on one clip, a
                 # database locked by the web process: none of those are worth ending the
@@ -111,6 +115,18 @@ class Command(BaseCommand):
                         self.running = False
                 except Exception:
                     logger.exception("Could not process the clip recorded at %s", clip.recorded_at)
+
+    def _fail_if_the_microphone_is_gone(self, last_clip_at: float) -> None:
+        """
+        End the process when no clip has arrived for `no_audio_timeout` seconds, so
+        the recorder can be restarted by systemd.
+        """
+        silent_seconds = time.monotonic() - last_clip_at
+        if silent_seconds < settings.RECORDING["no_audio_timeout"]:
+            return
+        raise CommandError(
+            f"No audio from the microphone for {silent_seconds:.0f}s. Stopping so that the stream is opened again."
+        )
 
     def _settings_have_moved_on(self, startup_settings: RecorderStartupSettings) -> bool:
         """
