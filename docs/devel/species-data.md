@@ -92,7 +92,7 @@ and the full file is fetched where it is needed:
 | Who needs it | Where it comes from |
 |---|---|
 | A station | The release it installed, then `update_species_data` nightly into `generated/` |
-| A release | `build_tarball.py` downloads it while staging, over the seed |
+| A release | `build_packages.py` downloads it while staging the species-data package, over the seed |
 | A checkout | `uv run python manage.py update_species_data`, which writes `generated/taxonomy/` |
 | The tests | The seed, which is why the species they name have to be in it |
 

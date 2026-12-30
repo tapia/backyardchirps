@@ -2,7 +2,8 @@
 
 A Vue 3 single-page app (Vite, `<script setup>`, plain JavaScript) consuming the Django REST
 API. Styling is Bootstrap 5 plus the "Observatory" design tokens in `src/style.css`; charts are
-Chart.js.
+ECharts through `vue-echarts` (see [Charts](#charts)), except the seasonality band on the
+species page, which the component draws itself in HTML.
 
 ## Layout
 
@@ -25,6 +26,7 @@ frontend/src/
 ├── links.js              vue-router location builders (speciesRoute, …)
 ├── speciesHighlights.js  Derives the hero facts (regularity, peak hours, streak)
 ├── chartModeStorage.js   Remembers chart mode across visits
+├── periodPresets.js      The period shortcuts and how each window moves back and forward
 └── periodStorage.js      Remembers the selected period across visits
 ```
 
@@ -67,15 +69,57 @@ Check this list before writing a helper.
 | `SpeciesSearchPicker` | Debounced taxonomy search input plus result list |
 | `SlidePanel` | A full-height sliding panel for one focused task, mostly on mobile. Takes `title`, emits `close` |
 | `ConfirmDialog` | Confirming a destructive action. Never use the browser's `confirm()` |
+| `charts/chartStyle.js` | Any chart: the font stacks (`axisText`, `HEADER_FONT`, `RIBBON_FONT`) and the dark tooltip (`TOOLTIP_STYLE`) |
+| `.chart-tooltip-title`, `.chart-tooltip-swatch` | The first line and the colour square in a tooltip's HTML, from `style.css` |
+| `charts/speciesTooltip.js` | A tooltip card listing every species of one column, with a header and the hovered row marked: its settings (`SPECIES_TOOLTIP`) and its HTML (`speciesTooltipHtml`). The layout is the `.species-tooltip__*` classes in `style.css` |
+| `charts/chartLabels.js` | Hour labels (`formatHourOfDay`), timeline labels and their spacing (`timelineLabelIndexes`, `timelineLabelStep`), species names broken into lines |
+| `charts/heatmapHeader.js` | A heatmap with totals bars above it: the bars, the "Totals" label, the less/more legend, the cell colours |
+
+## Charts
+
+Each chart builds its ECharts option in a `computed` and passes it to `<VChart>`, which applies
+it again whenever the data changes and, with `autoresize`, whenever the card changes size. There
+is no drawing code: hover highlights, tooltips, legends and label placement are all options.
+The one exception is the species ranking chart. No ready-made chart type can re-order the
+species in every column, so it is a `custom` series whose `renderItem` returns the shape of each
+ribbon, placed with `api.coord`, while ECharts still draws the axes and the tooltip.
+Tooltips with rich content return HTML from `formatter`, with every piece of text escaped by
+`format.encodeHTML`.
+
+A chart registers only the chart types and components it uses, with `use([...])` from
+`echarts/core`. That keeps the rest of ECharts out of the bundle, and it is also why a missing
+entry shows up as a console error naming the import to add.
+
+Things ECharts 6 does that are easy to trip over:
+
+- **It narrows a plot area whose labels would stick out of the chart.** When two areas must line
+  up, like the totals bars and the heatmap below them, both set `outerBoundsMode: 'none'`.
+- **Legends (`visualMap`) come with padding of their own.** Set `padding: 0` to place one exactly.
+- **A heatmap needs a `visualMap`.** Without one, development builds throw while rendering, and
+  that also stops the other charts on the page from mounting.
+- **Rules for narrow charts go in `media` at the top level of the option.** The older form, with
+  the settings under `baseOption`, makes ECharts warn about a timeline component nobody uses.
+- **A tooltip with `trigger: 'axis'` is only rebuilt when the pointer reaches another column.**
+  When its content depends on more than the column, such as the species under the pointer in
+  the species ranking chart, dispatch `hideTip` and then `showTip` to make ECharts build it again.
+- **`hideOverlap` hides labels unevenly and does not keep them inside the chart.** The species
+  ranking chart picks its own label spacing from its width instead.
+- **Give a chart its height with `:style`, not with `v-bind()` in the `<style>` block.** Vue sets
+  that variable only after ECharts has measured the element, which then warns that its height
+  is 0.
 
 ## Conventions
 
 **Colours** are defined once as CSS custom properties in `src/style.css`. Never write a hex or
 `rgb()` value in a `.vue` file: use `var(--forest)` in styles, and `chartColors.js` only where JS
-itself has to read the value (Chart.js configs, canvas drawing).
+itself has to read the value (ECharts options, canvas drawing).
 
 **Tooltips** go through the `v-bs-tooltip` directive in `src/directives/`, never the native
 `title` attribute. Icon-only controls also need an `:aria-label`.
+
+**Admin-only UI is hidden, not disabled.** The gate is `meta: { requiresAdmin: true }` on the
+route, and `isStaff` from `useAuth` on whatever opens it. The backend refuses the call anyway,
+so the point of the check in the component is that nobody is offered something they cannot do.
 
 **Named UI states are classes.** If a visual change has a name ("active", "validated", "hidden"),
 toggle a class with `:class`. Setting `element.style` directly is only for a value that really is

@@ -20,9 +20,15 @@ touches audio, and either can restart without the other noticing. That is what m
 cheap: the web server restarts on every push while the recorder keeps listening.
 
 The one thing to remember is that **the recorder reads its configuration only at startup**. It
-builds its analyzer once from latitude, longitude and `analysis_low_confidence`
-(`run_recorder.py`), so changing any of those in the web UI never reaches the running process.
-Every other setting is read on each request.
+opens the microphone once and builds its analyzer once, from latitude, longitude and
+`analysis_min_confidence`, so a change to any of those cannot reach the process that is
+already running. Every other setting is read on each request.
+
+It notices anyway, without the web process telling it. `recorder_startup_settings()` in
+`features/recording/logic.py` returns what a recorder starting now would be built from; the
+running one holds a copy and compares after every clip, and stops when the two differ. The unit
+is `Restart=always`, so systemd starts it again with the new values. The knowledge of what is
+cached therefore lives in the recorder, which is the only place that can keep it honest.
 
 ## Local setup
 
@@ -86,8 +92,8 @@ The recorder reads it at startup, so restart it after changing it.
 | `update_species_data` | Downloads a fresh taxonomy, then rebuilds the local species list from GeoModel (daily timer in production) |
 | `download_birdnet3_model` | Fetches the acoustic model and GeoModel when the local copy is missing or no longer the published size |
 | `enforce_clip_disk_quota` | Deletes the oldest clip files when disk usage exceeds the configured percentage |
-| `check_for_update` | Reads the published release manifest and stores what it found, so the UI can say a newer version exists (daily timer in production) |
-| `show_update_request` | Prints the version an admin asked to install, for `deploy/update.sh` to read as root |
+| `import_update_check` | Stores the answer the privileged update check wrote down, so the UI can say a newer version exists (run by that check, on a daily timer in production) |
+| `show_update_request` | Prints the version an admin asked to install, for the privileged updater to read as root |
 
 ## Backend layout
 
@@ -139,6 +145,26 @@ names, and never pass a raw scientific-name string between modules.
 module load. That is why the override workflow that clears the pending queue lives in
 `overrides/logic.py` rather than on the `StoredSpeciesOverride` model.
 
+### Who may call an endpoint
+
+`DEFAULT_PERMISSION_CLASSES` is `IsAdminUser`, so a view with no permission class of its own
+is admin-only. That is the opposite of DRF's own default, and it is chosen for what happens
+when someone forgets: a new endpoint added without a decorator answers nobody rather than
+everybody. Every read a visitor is meant to reach carries an explicit
+`@permission_classes([AllowAny])`.
+
+Sessions are the only way in. `DEFAULT_AUTHENTICATION_CLASSES` holds `SessionAuthentication`
+alone, which also means DRF's CSRF check runs on every write.
+
+Three permissions cover everything: `IsAdminUser` for the station owner's endpoints,
+`AllowAny` for public reads, and two small classes of our own. `setup/permissions.py` has
+`IsSetupAuthorised`, for a caller holding the install token or already an admin, and
+`overrides/permissions.py` has `IsAdminUserOrReadOnly`, for the one endpoint anyone can read
+and only staff can change.
+
+`tests/integration/api/test_permissions.py` holds the policy as two path lists. Adding an
+endpoint means adding it there, which is what catches a dropped `AllowAny`.
+
 ### The setup wizard is server-rendered
 
 Every other feature answers JSON and the Vue app draws it. `setup` is the exception: it serves
@@ -158,16 +184,19 @@ checks its own fields as they arrive, through `Settings.parse`, so a bad value i
 the step that asked for it rather than at the end where there is nowhere to send anybody back
 to.
 
-The three confidence thresholds are the one place the step does not ask for what is stored.
-They are kept from 0 to 1, the scale BirdNET scores on, and asked for as whole percentages,
-which is how a confidence reads on the settings page and on every badge. `PERCENTAGE_FIELDS` in
-`setup/views.py` names them, and that view converts in both directions.
-
 Which is the point. The wizard was a Vue component holding the current step in memory while
 the server decided separately whether setup was finished, and the two could disagree. An
 install interrupted before it wrote the token was enough: the account step created the
 account, the step never advanced, and the station then looked finished to the server while
 having no coordinates and a stopped recorder, with no way back in through the UI.
+
+The region pack step is the one that does not wait. Choosing a pack starts the download in a
+background thread and the wizard moves on, so the hundreds of megabytes arrive while the
+microphone is being picked. Somebody who walks back and chooses a different pack takes the
+download over: the running one notices at its next chunk that it is fetching a pack nobody
+wants, drops it, and carries on with the one that is. `install_status` holds both facts, the
+pack being fetched and the pack wanted, in files rather than in memory, because the two web
+workers are different processes and neither is the thread doing the work.
 
 Two endpoints survive as JSON because the SPA calls them: `setup/status/`, which the router
 guard reads to decide whether to send a visitor to `/setup/` at all, and `setup/audio-devices/`,
@@ -196,16 +225,15 @@ written".
 One exception, and the reason a checkout can be set up at all: a session that is already
 walking the wizard carries on to the end even after the station counts as finished. A checkout
 never had a token, so it becomes "finished" the moment the account step runs, and without this
-the wizard would stop there, one step short of the coordinates and two short of the Finish that
-starts the recorder.
+the wizard would stop there, one step short of the coordinates and four short of the Finish
+that starts the recorder.
 
 ## The audio pipeline
 
 ```
-AudioRecorder → acoustic model → discard_blacklisted() → discard_non_birds() → ConsistencyFilter
-    → process_confirmed_detection()
-        → detections.queries.upsert()
-        → Notifier.maybe_notify()
+AudioRecorder → acoustic model → discard_blacklisted() → discard_non_birds() → DetectionWindow
+    → detections.queries.upsert()
+    → Notifier.maybe_notify()
 ```
 
 `AudioRecorder` keeps a rolling buffer and emits a clip every `step_duration` seconds. With the
@@ -213,11 +241,18 @@ defaults in `app_settings.py` that is a 3-second clip every 1.5 seconds, so cons
 overlap by half. `clip_duration` is effectively fixed: both models score 3-second windows and
 give unreliable results on anything else.
 
-`ConsistencyFilter` holds the last `window_size` clips and confirms a species that appears in
-`min_detections` of them, or scores `bypass_confidence` or above in a single clip (3, 2 and
-0.8). Confirmation by repetition joins the clips involved into one `AudioClip`, so reviewers
-hear the whole sequence. A bypass keeps only the clip that triggered it, to avoid mixing in
-unrelated audio. The class docstring has worked examples.
+`DetectionWindow` decides nothing about what is worth keeping: `analysis_min_confidence` is
+the only gate, and everything above it becomes a detection. What the window decides is how much
+audio goes with each one. It holds the last `window_size` clips, and a species heard in
+`min_clips_to_merge` of them (3 and 2) gets them joined into one `AudioClip`, so reviewers hear
+the whole sequence. A species heard once keeps its own clip, since merging around a single call
+would mix in audio where another bird may be singing. The class docstring has worked examples.
+
+Because the window reports a species again on every clip it is heard in, the same detection
+reaches `upsert` several times, growing from 3 seconds to 6 as the bird carries on. That is why
+`upsert` replaces a stored clip on equal confidence when the new recording is longer, and why
+it refuses to touch a row a person has already validated: confirming no longer writes 1.0 over
+the confidence, so nothing else would stop a louder clip in the same block undoing the review.
 
 Blacklisted species and non-birds are dropped between analysis and the filter, so they cost
 nothing further on and other species in the same clip are unaffected. Non-birds matter more than
@@ -230,7 +265,7 @@ The user-facing account of all this is in [using the site](../using-the-site.md)
 ### The model
 
 `BirdNet3Analyzer` (`recording/audio/birdnet3/analyzer.py`) is the only acoustic model, built
-once by `run_recorder.py` from the station's coordinates and `analysis_low_confidence`. It
+once by `run_recorder.py` from the station's coordinates and `analysis_min_confidence`. It
 returns an `Analysis`, bundling the resolved `results` that feed the pipeline with the full
 `raw_candidates` kept for the record. Its location filter is GeoModel 3
 (`birdnet3/geomodel.py`), so the acoustic model and the range model stay on the same generation.
@@ -322,10 +357,10 @@ files, so the rule above would make it an integration test, but it needs no data
 in well under a second, so it stays with the fast suite. See
 [deployment.md](deployment.md).
 
-`tests/unit/packaging/` reads the files under `packaging/`: the nfpm manifests and the systemd
-units. They hold those to each other and to `MANAGED_UNITS` without building or installing
-anything, which is what keeps them in the fast suite. Building a real package and installing it is
-the container test's job. See [releases.md](releases.md).
+`tests/unit/packaging/` reads the files under `packaging/`: the nfpm manifests, the systemd units
+and the four maintainer scripts. They hold those to each other and to `MANAGED_UNITS` without
+building or installing anything, which is what keeps them in the fast suite. Building a real
+package and installing it is the container test's job. See [releases.md](releases.md).
 
 A second trap comes with the taxonomy. CI reads the tracked sample, but a checkout that has run
 `update_species_data` reads the full taxonomy instead, because the app prefers the downloaded
@@ -362,7 +397,7 @@ uv run mypy backyardchirps
 
 cd frontend && npx eslint src --quiet && npx prettier --check src && npm run build
 
-shellcheck --severity=style install.sh uninstall.sh deploy/*.sh
+shellcheck --severity=style install.sh packaging/scripts/* packaging/bin/*
 ```
 
 All of it runs as pre-commit hooks and again in CI (`.github/workflows/ci.yml`) on every push
@@ -384,19 +419,19 @@ without touching anything the station has gathered:
 
 | | Holds | Lifetime |
 |---|---|---|
-| `BASE_DIR` | The code: Python, the built frontend, `deploy/`, species seeds | One per release, disposable |
-| `DATA_DIR` | `.env`, `detections.db`, `clips/`, `staticfiles/`, downloaded models, `packs/` | Never replaced |
+| `BASE_DIR` | The code and the species seeds, at `/usr/lib/backyardchirps` | Replaced by every upgrade |
+| `DATA_DIR` | `.env`, `detections.db`, `clips/`, downloaded models, `packs/` | Never replaced |
 
-The two directories have different owners, which is what decides where a deploy step can run.
-`BASE_DIR` belongs to root, which is what installs it. `DATA_DIR` belongs to the
-`backyardchirps` system user, which is what the four systemd units run as, so a station's data
-has one owner whatever put it there. `apply.sh` runs as root and drops to the service user
-through `run_as_service_user` for everything that touches `DATA_DIR`, including reading `.env`.
+The two directories have different owners, which is what decides where a step can run. The code
+belongs to dpkg, which is what installs it. `DATA_DIR` belongs to the `backyardchirps` system
+user, which is what the units run as, so a station's data has one owner whatever put it there.
+The maintainer scripts run as root and drop to the service user for everything that touches
+`DATA_DIR`, including reading `.env`.
 
-`collectstatic` is why `STATIC_ROOT` is in `DATA_DIR` rather than next to the code: it runs as
-the service user like every other `manage.py` command, and writing to the code directory would
-need a root step on every deploy to hand the output directory over. The trade is that static
-files from an older release are not pruned.
+The built frontend and the collected static files are neither: they are package content under
+`/usr/share/backyardchirps`, collected by the build rather than on the station. That is also what
+fixed an old wart, since `collectstatic` overwrites and never deletes, so a station used to carry
+assets from every release it had ever installed.
 
 `DATA_DIR` comes from `BACKYARDCHIRPS_DATA_DIR`. It has to be a real environment variable, never a line
 in `.env`, because `.env` is itself read out of the directory it names. Three readers need it,
@@ -436,14 +471,14 @@ In a checkout, all of it sits under `backyardchirps/species_data/` instead.
 
 ## Deploying
 
-`deploy/apply.sh` is the whole build, and it never fetches code: whatever calls it puts the code
-on disk first. It runs as root against an unpacked release and only that, so there is one shape
-of machine to reason about rather than three. `install.sh` is the caller today. Every step can be
-repeated safely, which is why one script both sets up a new machine and updates a running one.
+A station installs Debian packages from the project's own apt repository, and `install.sh` shrinks
+to telling apt where that is. Everything a deploy does is in the four maintainer scripts, and
+every step can be repeated safely, which is why the same scripts set up a new machine and update
+a running one.
 
-A station never runs from a git checkout, including yours. To put your own build on a Pi, make a
-release and install it: [deployment.md](deployment.md) covers both the automatic path and the
-manual one.
+A station never runs from a git checkout, including yours. To put your own build on a Pi, build
+the packages and install those: [deployment.md](deployment.md) covers both the automatic path and
+the manual one.
 
 ## Where else to look
 

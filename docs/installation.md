@@ -34,9 +34,13 @@ ssh <your-username>@raspberrypi.local
 curl -fsSL https://raw.githubusercontent.com/tapia/backyardchirps/main/install.sh | sudo bash
 ```
 
-It downloads the latest release, installs the system packages it needs, creates the service
-user and the data directory, builds the Python environment, downloads the BirdNET acoustic
-model, and starts everything. The Python environment and the model are what take the time.
+It checks the machine, tells apt where the project's packages come from, and installs them.
+Everything after that is apt's work: the files, the service user, the data directory, the
+database and the site all come from the packages. The BirdNET acoustic model is fetched in the
+background afterwards, and is what takes the longest.
+
+If this Pi already has a station on it from an older version of this project, the packages take
+it over. Every recording survives that, and you do not have to do anything first.
 
 When it finishes it prints the address of your station and a setup token:
 
@@ -57,44 +61,54 @@ call against every species on earth, so the recorder waits until you have told i
 ## 3. Finish setting it up
 
 Open that address from any machine on the same network. The site takes you straight to the
-wizard, which asks for the token and then walks through eight short steps:
+wizard, which asks for the token and then walks through six short steps:
 
 | Step | What it wants |
 |---|---|
 | Language | English or Spanish, changeable later |
 | Your account | The token, plus the username and password you will log in with |
 | Where the station is | Click the map, type the coordinates, or use the **Use my location** button |
-| Region pack | Downloads the range maps and seasonality charts for your part of the world. It takes a few minutes and can be done later instead |
+| Region pack | The range maps and seasonality charts for your part of the world. Pick one from the list, and it downloads while you finish the rest |
 | Microphone | Which input to record from, with a level meter to check it hears you |
-| Detection thresholds | How sure BirdNET has to be. The defaults are a good start |
-| Notifications and keys | Telegram and the optional API keys. All skippable |
 | Ready | Finishing starts the recorder |
 
 Only the account and the location really matter. Everything else has a working default and
-is on the settings page afterwards.
+is on the settings page afterwards, including the confidence thresholds and the Telegram
+notifications.
+
+The region pack is hundreds of megabytes and takes a few minutes on a Pi, so nothing waits for
+it. The last step says how far it has got, and pressing Finish does not stop it.
 
 Finishing deletes the token, so the wizard cannot be opened a second time. From then on you
 get in with the account you made.
 
 ## What it installed
 
+Three packages, which apt installs together:
+
+| Package | Holds |
+|---|---|
+| `backyardchirps` | The code, the website, and every file that says how the station is wired |
+| `backyardchirps-deps` | The Python environment, built ready so nothing is compiled on your Pi |
+| `backyardchirps-species-data` | The taxonomy and the species photos |
+
 ```
-/opt/backyardchirps/
-├── releases/<version>/   the code, one directory per installed version
-└── current -> releases/<version>
+/usr/lib/backyardchirps/     the code
+/opt/backyardchirps/venv/    the Python environment
+/usr/share/backyardchirps/   the website and the species data
 
 /var/lib/backyardchirps/
 ├── .env  detections.db  setup-token
 ├── clips/     the recordings
 ├── models/    BirdNET acoustic model and GeoModel
-└── species/   taxonomy and per-station species data
+└── species/   per-station species data
 ```
 
 Code and data are kept apart on purpose. An update replaces the first and never touches the
 second, so your recordings survive every version.
 
-Four systemd units run as a dedicated `backyardchirps` user, which has no password and no login
-shell:
+Two services and three timers run as a dedicated `backyardchirps` user, which has no password
+and no login shell:
 
 | Unit | Does |
 |---|---|
@@ -102,6 +116,7 @@ shell:
 | `backyardchirps-recorder` | Audio capture and identification, always running |
 | `backyardchirps-update-species.timer` | Rebuilds the station's species list |
 | `backyardchirps-clip-disk-quota.timer` | Deletes old recordings when the disk fills |
+| `backyardchirps-check-update.timer` | Asks once a day whether a newer version exists |
 
 Check them at any time:
 
@@ -124,20 +139,39 @@ covered here, and is not something the project supports today.
 
 ## Updating
 
-Re-run the installer. It fetches the newest release, unpacks it beside the current one, swaps
-the `current` symlink, runs migrations and restarts the services. Your `.env`, database,
-account and recordings are left alone, and you are not asked to set the station up again.
+The station checks once a day and puts a badge beside its version when a newer one exists.
+Press the button next to that badge and it installs it: it backs the database up first, then
+replaces the code, migrates and restarts. Your `.env`, database, account and recordings are
+left alone. If the site does not come back afterwards, the station puts the previous version
+back on its own rather than leaving you with a machine you can only reach over ssh.
+
+There is nothing to re-run here, and you never need this page again after the first install.
+
+By hand, if you would rather:
+
+```bash
+sudo apt-get update && sudo apt-get install --only-upgrade backyardchirps
+```
 
 ## Uninstalling
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tapia/backyardchirps/main/uninstall.sh | sudo bash
+sudo apt-get remove backyardchirps
 ```
 
-That stops and removes the software and keeps every recording, so reinstalling later picks up
-where you left off. Add `--all` to delete the data as well, which asks for confirmation and
-cannot be undone. Either way nginx, uv and the other system packages stay: they were useful
-before this and something else may be using them.
+That takes the software away and keeps every recording, so installing again later picks up
+where you left off.
+
+```bash
+sudo apt-get purge backyardchirps backyardchirps-deps backyardchirps-species-data
+```
+
+That deletes the data directory as well: the database, the recordings, everything. It does not
+ask, because Debian gives a purge no way to keep anything, so be sure before you run it. It
+prints how many recordings it is about to delete just before it does.
+
+Either way nginx and the other system packages stay: they were useful before this and something
+else may be using them.
 
 ## When something goes wrong
 
@@ -147,6 +181,7 @@ output of the step that failed.
 | Symptom | Look at |
 |---|---|
 | The installer stopped early | The last lines of the log. Every failure names what it wanted |
+| An update left the package half installed | `sudo dpkg --configure -a`, which finishes what apt started |
 | The site does not answer | `sudo systemctl status backyardchirps-web nginx` |
 | No detections appear | `sudo journalctl -u backyardchirps-recorder -n 50`, usually the microphone |
 | The browser says the host is not allowed | The address changed. See "Reaching the station by name" |
@@ -156,5 +191,5 @@ The [admin guide](admin-guide.md) covers running the station day to day.
 ## Installing your own build
 
 The path above installs a published release. If you are working on the code and want your own
-build on a Pi, you install it the same way, from a tarball you made yourself: see
+build on a Pi, you build the packages and install those: see
 [deployment.md](devel/deployment.md).

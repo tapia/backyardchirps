@@ -2,86 +2,67 @@
 
 ## Cutting one
 
-Versions are semver, and the tag is the trigger:
+Versions are semver, and a release is published by hand:
 
 ```bash
-# 1. Bump `version` in pyproject.toml and commit it.
-# 2. Tag and push.
-git tag v0.2.0
-git push origin v0.2.0
+# 1. Bump `version` in pyproject.toml and push it to main.
+# 2. Run the Publish workflow by hand, leaving version_suffix empty.
+# 3. Tag the commit it built, so the version has a commit to point at.
+git tag v0.3.0 && git push origin v0.3.0
 ```
 
-`.github/workflows/release.yml` does the rest. It refuses to publish when the tag and
-`pyproject.toml` disagree, because the running app reports its version from `pyproject.toml`,
-and a mismatch would leave the updater comparing against the wrong number. The whole backend
-suite and the frontend lint both run before anything is built, so a broken tag cannot ship.
+The empty suffix is the whole difference. A push to main publishes a local version, which only
+the per-commit suite offers; a run with no suffix publishes the version in `pyproject.toml`
+itself, and that goes to both suites. So the released channel only ever changes when somebody
+asks for it.
 
-Building the tarball is `tools/build_tarball.py`, which the workflow calls. It is a script rather
-than a step inside the workflow because the container test in `tools/container/` calls it too, to
-stage a tarball locally without publishing anything. An installer has to be tested against the
-artifact a user actually downloads, and two copies of the code that decides what goes into that
-artifact would eventually disagree.
+Running it by hand rather than on the tag is deliberate for now. A release is the one publish
+that reaches stations an owner runs, and it is worth being a decision somebody makes rather than
+a side effect of pushing a tag. Wiring the tag up later is a small change to `publish.yml`.
+
+CI is not a gate on Publish, so check it is green on the commit you are about to release. The
+deploy workflow does gate on it, which is what keeps a failing commit off the test Pi, but
+nothing stops Publish building one.
 
 ## What gets published
 
-Two assets on the GitHub release:
+The packages, into the apt repository. See "The Debian packages" below for what each one holds
+and "The apt repository" for how they are laid out and signed.
 
-| Asset | Contents |
-|---|---|
-| `backyardchirps-<version>.tar.zst` | Everything needed to run: the Python package, `deploy/`, `docs/`, species seeds, and `frontend/dist` prebuilt |
-| `manifest.json` | Version, date, sha256, download URL, `min_upgrade_from`, changelog link |
+A GitHub release is no longer part of this, and neither is a tarball. What an owner installs is
+three `.deb` files from the project's own apt repository, and nothing else is published.
 
-`manifest.json` is the file an installer reads to find the latest version, and the one an
-updater checks to notice a new one. `min_upgrade_from` (the `MIN_UPGRADE_FROM` env var in the
-workflow) is the oldest version that can move straight to this one. It only needs raising when a
-migration forces users to install an in-between release first.
+## Why what ships is an allowlist
 
-Almost all of the tarball's size is the taxonomy and the species photos. The code itself is a
-rounding error next to them. The taxonomy is not the seed the repository tracks: staging writes
-the full one over it, taken from `species_data/generated/` when the checkout has a copy and
-downloaded from the BirdNET API otherwise, so a release always carries every species BirdNET
-knows. The eBird occurrence rasters and everything under `species_data/generated/` are dropped
-during staging, because a station downloads those at runtime into its data directory. Range maps are not in a release at all: they are pack content,
-and a station downloads the pack for its own region rather than everybody's.
+Every packaging step names the files that go in rather than the ones to leave out. A published
+version is public and permanent, and a list of exclusions fails in a particular way: a file added
+to the repository later ships without anyone noticing. A working copy holding a real `.env` is
+exactly that case, and that file has the secret key and every API token in it.
 
-## Why the tarball is built from an allowlist
-
-The copy step in `tools/build_tarball.py` names the files that go in rather than listing the ones
-to leave out. A release is
-public and permanent, and a list of exclusions fails in a particular way: a file added to the
-repo root later ships without anyone noticing. A working copy holding a real `.env` is exactly
-that case, and that file has the secret key and every API token in it.
-
-A second check then scans the staged tree for `.env`, any database, `.claude` and a few other
-local files, and fails the build if it finds one. Two defences rather than one, on the step
-where a mistake cannot be taken back.
+Two things give that property for free. The wheel is built from
+`[tool.hatch.build.targets.wheel]`, so what counts as code is decided in one place. And every
+`contents:` entry in an nfpm manifest points at a path inside a staging tree the builder laid
+out, so a file ships only because the builder put it there on purpose.
 
 ## The prebuilt frontend
 
-`tools/build_tarball.py` builds `frontend/dist` and leaves a `.prebuilt` marker in it. `deploy/apply.sh` skips the
-frontend build whenever it sees that marker, so an installed station needs no Node, no `npm ci`
-and none of the minutes those take on a Pi. Without that marker `apply.sh` refuses to run, since
-a directory with no built frontend is not a release and it has no other way to become one.
+The build compiles `frontend/dist` and the app package carries the result, so a station needs no
+Node, no `npm ci` and none of the minutes those take on a Pi.
 
-`frontend/src` is not in the tarball. What ships is the built output, and the source stays one
+`frontend/src` is not in the package. What ships is the built output, and the source stays one
 `git clone` away for anyone who wants it, as the AGPL requires.
 
 ## The Python version
 
-`.python-version` does **not** ship in the tarball. A station builds against the interpreter apt
-installed, because `deploy/apply.sh` sets `UV_PYTHON_DOWNLOADS=never`, and Raspberry Pi OS trixie
-ships the 3.13 this project asks for. Pinning an exact version in the release would only break
-every install the day Pi OS moves past it.
+A station never chooses an interpreter. The virtualenv is built in a `debian:trixie` container
+against the Python that Debian release ships, and the deps package says so with
+`Depends: python3.13`, so apt refuses to install it anywhere that interpreter is missing.
 
-What a station has to agree with is `requires-python` in `pyproject.toml`, which is a range with
-no upper bound. `.python-version` stays in the repository, where it pins development and CI to
-one interpreter.
+That is stricter than the old arrangement, where a station built against whatever apt had. It is
+also the thing to remember when Raspberry Pi OS moves to Debian 14: the virtualenv has to be
+rebuilt, and every station moves at once.
 
-The failure this arrangement prevents is worth knowing, because it is silent: a downloaded
-interpreter lands in the home directory of whoever ran the deploy, the service user cannot read
-it, and all four units die at boot around a virtualenv built on a Python they may not open. The
-container test in `tools/container/` runs on a `debian:trixie` image for this reason, so the
-Debian release the station is built against is the one under test.
+`.python-version` stays in the repository, where it pins development and CI to one interpreter.
 
 ## Version reporting
 
@@ -93,41 +74,40 @@ after changing the number.
 
 ## Builds that are not releases
 
-A station can track `main`, which means installing a build per commit rather than per tag.
+A station can track `unstable`, which means installing a build per commit rather than per tag.
 `--version-suffix` is what tells those apart:
 
 ```bash
-uv run --no-project python tools/build_tarball.py --version-suffix "+main.a1b2c3d" --output-dir .
+uv run --no-project python tools/build_packages.py --version-suffix "+main.101.a1b2c3d" --output-dir .
 ```
 
-The suffix reaches three places: the tarball name, the directory it unpacks into, and the version
-inside the staged `pyproject.toml`, which is what the status page ends up showing. Renaming the
-file alone would leave a station with several builds on disk all calling themselves the same
-version, and `install.sh` overwriting the release directory the running services are executing
-from.
+The suffix reaches the package version and the version inside the dist-info, which is what the
+status page ends up showing. `--print-main-version` composes the whole string the way a push
+does, and both workflows read it from there rather than building it themselves.
 
 Only the staged copy is rewritten. The `pyproject.toml` in the repository is never written to.
 
 The suffix has to be a PEP 440 local version, a `+` followed by letters, digits and dots, and the
 script refuses anything else. That is also what keeps it from being a way to mistag a release: no
-local version can equal the tag a release is cut from, and `release.yml` never passes the flag.
+local version can equal the version a release is cut at, and a release run passes no suffix at
+all.
 
 Worth knowing for the updater: `0.1.0+main.a1b2c3d` sorts **above** `0.1.0` under PEP 440. A
-station tracking `main` is therefore ahead of the newest stable release by that comparison, which
+station tracking `unstable` is therefore ahead of the newest stable release by that comparison, which
 is true but not what a plain "is there something newer" check should conclude.
 
 ## The Debian packages
 
-A second way to ship the same code, built on every pull request and published nowhere yet. It is
-the first part of the move described in [debian-packaging.md](debian-packaging.md), and no
-station installs one: a release is still a tarball.
+What a station installs, built on every pull request and published to the project's own
+repository. How they came to replace a tarball and a thousand lines of installer is
+[debian-packaging.md](debian-packaging.md).
 
 ```bash
-uv run --no-project python tools/build_packages.py                      # all three
+uv run --no-project python tools/build_packages.py                      # the three a station installs
 uv run --no-project python tools/build_packages.py --only backyardchirps
 ```
 
-Three packages, split by how often each changes:
+Three packages a station installs, split by how often each changes:
 
 | Package | Holds | Rebuilt when | Size |
 |---|---|---|---|
@@ -135,8 +115,18 @@ Three packages, split by how often each changes:
 | `backyardchirps-deps` | the virtualenv | `uv.lock` changes | a few hundred MB |
 | `backyardchirps-species-data` | the taxonomy and the species photos | the taxonomy changes | tens of MB |
 
+A fourth, `backyardchirps-archive-keyring`, holds the key a station verifies packages against and
+the apt source naming it. A plain run does not build it, since it needs the archive key that only
+the publish job has:
+
+```bash
+uv run --no-project python tools/build_packages.py --only backyardchirps-archive-keyring \
+    --apt-key KEY.gpg --apt-base-url https://apt.example.com
+```
+
 The split is what makes an ordinary release small. Everything that dominates the size of a
-tarball today changes on somebody else's schedule, not on ours.
+station, the virtualenv and the species data, changes on somebody else's schedule rather than on
+ours, so a release that only changes the code is a download of a couple of MB.
 
 **The virtualenv is built in a container**, from `packaging/Dockerfile`, on `debian:trixie` and at
 `/opt/backyardchirps/venv`, the path it installs to. Build path and install path being the same
@@ -159,6 +149,38 @@ of `packaging/` is the files a station gets as they are: the units, the nginx si
 `tests/unit/packaging/` holds those files to each other without building anything, and
 `.github/workflows/packages.yml` builds the real thing, runs `lintian` over it, and installs it on
 a clean machine.
+
+## The apt repository
+
+`tools/build_repository.py` turns a pool of `.deb` files into the signed tree stations read.
+There is no database: it reads the packages it is given, decides which to keep, lays them out and
+regenerates every index, so pruning is deleting a file and the whole tree copies to any host that
+serves HTTPS.
+
+```bash
+uv run --no-project python tools/build_repository.py --pool build/pool --add build/packages/*.deb
+```
+
+Two suites share one pool. `stable` is releases only, and is what a station follows. `unstable`
+also carries the build made on every push, which is how the deploy Pi runs real hardware against
+every commit. A version with a PEP 440 local part goes to `unstable` alone, and that is the whole
+mechanism keeping a contributor's commit away from a station. The `main` in `+main.` names the
+branch, not the suite.
+
+One thing it refuses. The keyring package's version counts commits over `packaging/apt`, but
+its key comes from a secret and its host from `vars.APT_BASE_URL`, so it is the only package
+that can change while its version does not. A rebuild whose key or source file differs from the
+published copy at the same version fails the build, because publishing it would leave every
+station reading a dead host or trusting only the retired key, with nothing to see from either
+end. Give it a version of its own with `--keyring-version`, or change a file in `packaging/apt`
+in the same commit.
+
+`.github/workflows/publish.yml` builds, signs and deploys. `.github/workflows/taxonomy.yml` runs
+nightly, downloads the taxonomy, runs the suite against it, and calls the publish job only when
+the download differs from the digest the published package carries.
+
+Where the repository is hosted, and what moving it would cost, is in
+[debian-packaging.md](debian-packaging.md).
 
 `lintian` is advisory here and the job never fails on it, because a few of its rules are about
 being in the Debian archive rather than about being a correct package. Four findings are expected
@@ -192,10 +214,12 @@ That repository depends on this one and imports it, never the other way round. T
 which species are plausible somewhere, `plausible_species_names_over`, is shared rather than
 copied, so a pack cannot end up missing a raster that the station at its centre goes looking for.
 
-## How many releases a station keeps
+## How many versions a station keeps
 
-`install.sh` keeps the newest three directories under `releases/`, plus whatever `current` points
-at whether or not it is among them. Rolling back is moving the symlink and restarting, so keeping
-more than one is the point; pruning is so a station installing on every push does not fill its
-card. It runs last, after the new version is up, because pruning earlier would throw away the
-release to fall back to at exactly the moment the build failed.
+One. dpkg replaces the code in place, so there is no second copy on disk and nothing to prune.
+
+What makes going back possible instead is the updater saving the packages of the version it is
+about to replace, before it replaces it. That costs a few MB where keeping three whole releases
+cost a few hundred, and it works with the network down, which is the one moment a station may
+well not have it. The repository keeps a handful of older versions as well, but nothing depends
+on that: a station never has to reach it to roll back.

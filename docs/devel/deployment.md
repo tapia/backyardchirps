@@ -1,19 +1,21 @@
 # Getting a build onto your own Pi
 
-A station always runs from an installed release, including yours. There is no checkout on a Pi
-and no deploy from source: `deploy/apply.sh` runs as root against an unpacked release and
-nothing else.
+A station always runs from something built elsewhere, including yours. There is no checkout on a
+Pi and no deploy from source, whichever path you take.
 
 That means putting your own work on a Pi is the same two moves a stranger makes, in the same
-order. Build a release, then install it. The only question is who does the building and who runs
-the installer.
+order. Build something installable, then install it. There are two ways to do it:
 
-| | Builds the tarball | Runs the installer | Triggered by |
+| | What lands on the Pi | Who installs it | Triggered by |
 |---|---|---|---|
-| **Automatic** | a GitHub runner, on every green CI run on `main` | the self-hosted runner on your Pi | pushing to `main` |
-| **Manual** | your development machine | you, over ssh | you |
+| **Through the archive** | the signed packages, from the published apt repository | the station's own updater | pushing to `main`, then Update on the station |
+| **Manual** | packages you built yourself | you, over ssh | you |
 
-Both end at the same place, so you can start with the manual path and add the runner later.
+Both put the same files in the same places. The difference is only who built them and how they
+got there, so a machine can move between the two freely.
+
+What each package holds is in [releases.md](releases.md). Why they are split that way, and
+why the key is one of them, is in [debian-packaging.md](debian-packaging.md).
 
 Anyone running a station rather than developing one wants
 [installation.md](../installation.md) instead.
@@ -27,19 +29,36 @@ Your network → nginx :80
                  └─ /api /admin Gunicorn (Django)
 
 Alongside: backyardchirps-recorder  audio capture + BirdNET, always running
-
-On disk:   /opt/backyardchirps/releases/<version>   the code, one directory per version
-           /opt/backyardchirps/current              a symlink to the live one
-           /var/lib/backyardchirps                  .env, database, clips, models. Never replaced
 ```
 
-## Setting the Pi up
+Where each part of it lives:
 
-Run the installer, the same one a user runs. It handles the OS packages, the service user, the
-data directory, the environment file, the sudoers policy, the units and nginx.
+| | |
+|---|---|
+| The code | `/usr/lib/backyardchirps`, one copy, replaced in place by every upgrade |
+| The virtualenv | `/opt/backyardchirps/venv`, built in CI and shipped, never built on the Pi |
+| The units | `/usr/lib/systemd/system`, so a drop-in under `/etc` is the way to override one |
+| `.env`, database, clips, models | `/var/lib/backyardchirps`, which an upgrade never touches |
+
+The full package layout is in [releases.md](releases.md).
+
+## Setting a fresh Pi up
+
+Run the installer, the same one a user runs. It checks the machine, tells apt where the packages
+come from, and installs them; everything after that is the packages' own doing.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tapia/backyardchirps/main/install.sh | sudo bash
+```
+
+For a machine you are developing on, add `--suite unstable` and it follows the per-commit
+builds instead of the releases. It has to be passed to the installer rather than set
+afterwards, because the choice is read once, when the keyring package is configured. Changing
+it later takes an extra step, described in [debian-packaging.md](debian-packaging.md).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tapia/backyardchirps/main/install.sh \
+    | sudo bash -s -- --suite unstable
 ```
 
 Then open the address it prints and finish the setup wizard, which creates the admin account and
@@ -50,126 +69,153 @@ There is nothing else to do by hand. No clone, no Node, no `.env` to write, no h
 
 ## The manual path
 
-Build a release on your development machine and install it on the Pi. `tools/build_tarball.py`
-runs on macOS and Linux, and it is the same script CI calls, so the artifact is the one a user
-would download. `--no-project` keeps it from syncing the project environment, which it needs
-nothing from.
+Build the packages on your development machine and install them on the Pi. `--no-project` keeps
+the builder out of the project environment, which it needs nothing from.
+
+**The build has to happen on arm64.** The virtualenv is resolved inside a `debian:trixie`
+container for the architecture a Pi has, and on an amd64 machine the wheels resolve for the wrong
+one.
 
 ```bash
-eval "$(uv run --no-project python tools/build_tarball.py --version-suffix "+main.$(git rev-parse --short=7 HEAD)" --output-dir /tmp)"
-scp "$TARBALL_PATH" pi.local:/tmp/
-scp install.sh pi.local:/tmp/
-ssh pi.local "sudo bash /tmp/install.sh --tarball /tmp/$TARBALL_NAME"
+uv run --no-project python tools/build_packages.py \
+    --version-suffix "+main.$(git rev-list --count HEAD).$(git rev-parse --short=7 HEAD)" \
+    --output-dir /tmp/packages
+scp /tmp/packages/*.deb pi.local:/tmp/
+ssh pi.local "sudo apt-get install -y --allow-downgrades /tmp/*.deb"
 ```
 
-`install.sh` is copied over separately because it is not in the tarball: it is the file you have
-before there is a release on the machine.
+`--version-suffix` gives the build a version of its own, so the station can tell you which commit
+is live. The commit count is what orders two of them; see [releases.md](releases.md).
+`--allow-downgrades` is there because a build off one branch does not always sort above the one
+already installed.
 
-`--version-suffix` gives the build its own version, so it lands in a release directory of its own
-rather than on top of the one the station is running from, and so the site can tell you which
-commit is live. See [releases.md](releases.md).
+Installing again is how a station updates. It leaves `.env`, the database, the recordings and the
+admin account alone.
 
-Re-running the installer is how a station updates. It leaves `.env`, the database, the
-recordings and the admin account alone, unpacks the new version beside the old one and swaps the
-`current` symlink.
+## Through the archive
 
-## The automatic path
+Push to `main`. Publish builds, signs and publishes a package for that commit into the
+`unstable` suite, and the station installs it the way an owner's station installs a release:
+its daily check notices, the badge appears on the status page, and Update does the rest.
 
-`.github/workflows/deploy.yml` runs after a green CI run on `main`. A GitHub runner checks out
-the exact commit CI tested, builds the tarball, and uploads it as an artifact. A second job on
-the self-hosted runner downloads it, fetches `install.sh` from that same commit, and installs.
+Nothing triggered from GitHub runs on the Pi. There is no runner and no job holding a key to
+a machine in somebody's home. The station pulls, on its own schedule, through the same path
+every other station uses, which is the path worth exercising anyway.
 
-Nothing is checked out on the Pi. That is deliberate: a `workflow_run` trigger fires for pull
-requests too, including from forks, and a fork's branch is called `main` by default. The
-`head_repository` check in the workflow is what keeps the job to code from this repository, and
-not putting a checkout step in the deploy job is the second half of the same precaution.
-
-To register the runner:
-
-1. **github.com → your repository → Settings → Actions → Runners → New self-hosted runner**
-2. Follow the Linux arm64 instructions on the Pi.
-3. Install it as a service so it survives a reboot: `sudo ./svc.sh install && sudo ./svc.sh start`
-
-The runner account needs to be able to run the installer:
+To ask now rather than wait for the daily check:
 
 ```bash
-RUNNER_USER="$(whoami)"
-cat <<EOF | sudo tee /etc/sudoers.d/backyardchirps-deploy > /dev/null
-$RUNNER_USER ALL=(ALL) NOPASSWD: /bin/bash /home/$RUNNER_USER/backyardchirps-deploy/install.sh *
-EOF
-sudo chmod 440 /etc/sudoers.d/backyardchirps-deploy
-sudo visudo -cf /etc/sudoers.d/backyardchirps-deploy
+sudo /usr/lib/backyardchirps/bin/check-update
 ```
 
-This is a broad grant, since the installer is root by nature. If you would rather not have a
-GitHub-triggered job hold it, use the manual path: it costs one command and gives up nothing
-else.
+Update installs whatever `unstable` offers at that moment, which is not necessarily the
+commit you had in mind: push twice quickly and the station lands on the second one. If you
+need a particular commit, use the manual path above and name the version.
 
-Check what that account already has before you assume this file is what is in force. Many Pi
-images hand the account you set up during first boot a blanket `NOPASSWD:ALL` through another
-file in `/etc/sudoers.d/`, and where that is true this one grants nothing new and the runner has
-full root with or without it. `sudo -l` as the runner account says which.
+Pressing Update is also what an owner does, so a failure here is a failure they would have
+had. The station saves the `.deb` files of what is running before it installs anything, backs
+the database up in the package's own `postinst`, and rolls back if the site does not answer
+afterwards.
 
-## What a deploy does
+### The suite this Pi follows
 
-`install.sh` unpacks the release and hands over to `deploy/apply.sh`, which is where the work
-happens:
+The keyring package ships `/etc/apt/sources.list.d/backyardchirps.sources` naming `stable`,
+which is releases only, and rewrites that one line from `/etc/backyardchirps/channel` every
+time it is configured. A development station says `unstable` in that channel file, so it is
+offered a build of every commit. The address and the key still come from the package, so a
+move of the archive reaches it like any other station.
+[debian-packaging.md](debian-packaging.md) has the why, and the one command that applies a
+change to the channel.
 
-1. Installs Python dependencies with `uv sync --no-dev`, against the system interpreter
-2. Runs migrations and collects static files
-3. Downloads the BirdNET 3 acoustic model and GeoModel if the local copy is missing or no longer the published size
-4. Installs and enables the `backyardchirps-*` units, including any new ones
-5. **Points `current` at the new release**
-6. Restarts the web server, and the recorder once setup is finished
-7. Updates the nginx site, reloading it only if its config changed
-
-Step 5 is where a deploy becomes real, and everything expensive happens above it. `apply.sh`
-takes two directories: `BACKYARDCHIRPS_APP_DIR` is the versioned release it builds, and
-`BACKYARDCHIRPS_LINK_DIR` is the symlink the units and the nginx site are written to point at.
-They differ only for the length of a deploy.
-
-So a build that fails leaves the station on the release it was already running, still able to
-reboot. Pointing the symlink first would leave it running from open file handles and dying at the
-next restart, which is a failure that does not show up until much later and looks like something
-else when it does.
-
-Everything can be repeated safely, which is why one script both sets up a fresh Pi and updates a
-running one. Nothing serving traffic is restarted for a configuration it already has. A broken
-nginx config fails the deploy while the old one carries on serving, because the reload happens
-only after `nginx -t` accepts the new file.
-
-One sharp edge remains: migrations run at step 2, above the swap, so a build that fails after
-them leaves a database ahead of the code still serving. Additive migrations are harmless there,
-but a destructive one would not be. An update started from the UI copies the database first, into
-`backups/` in the data directory, which is what a rollback across a migration restores. A deploy
-run by hand does not, so take your own copy before applying anything that drops or rewrites a
-column.
-
-To run it by hand on the station, against whatever `current` points at:
+A fresh machine gets there in one step, because the installer writes the channel before the
+keyring package is unpacked:
 
 ```bash
-sudo bash /opt/backyardchirps/current/deploy/apply.sh
+curl -fsSL https://raw.githubusercontent.com/tapia/backyardchirps/main/install.sh \
+    | sudo bash -s -- --suite unstable
 ```
 
-It reads `/etc/default/backyardchirps` to find the data directory, and refuses to run if nothing
-tells it where that is.
+### It only ever refreshes our own source
 
-## Moving a checkout station onto releases
+Both the daily check and the update itself scope `apt-get update` to that one source file. A
+Debian mirror that is down, or a source the owner added whose key has expired, must not make
+a station report "update check failed" about something that has nothing to do with it.
 
-Only for a Pi set up before this layout, running from `~/backyardchirps` with the units pointing
-into it. It happens once and it keeps every recording, because the data directory is already
-separate and never moves.
+The daily check also brings the keyring package up to date, which is how a change of archive
+address or of signing key reaches a station whose owner never presses anything.
+
+The sharp edge: the Pi's ordinary Debian lists are therefore never refreshed by an update.
+Nothing notices while the package's `Depends` stay as they are, since everything they name is
+already installed. Add a new one and the install fails with a package apt cannot find, and
+the fix is a plain `sudo apt-get update` on the Pi.
+
+## What an update does
+
+Every decision the old installer made is in the maintainer scripts instead. For reading an
+update log: `preinst` stops the two daemons; `postinst` backs the database up, runs the migrations,
+writes `.env` if it is missing, validates the sudoers policy, enables the units and reloads
+nginx. The model download is a unit that starts in the background rather than a step in the
+transaction, so a Zenodo outage cannot leave the package unconfigured.
+
+The one thing that is genuinely worse than the old path: there is no atomic swap. The old
+installer moved a symlink last, so a failure anywhere above it left a station still working. dpkg
+unpacks in place, so a failure between unpack and the end of `postinst` leaves new code against a
+database the migrations may not have reached, with the services down. The recovery is
+`sudo dpkg --configure -a`. This was accepted deliberately, in exchange for the health check and
+the automatic rollback. Why that was the right way round is under "What got worse" in
+[debian-packaging.md](debian-packaging.md).
+
+## Trusting the archive
+
+Once per machine, by hand. apt will not fetch a signed package until it holds the key, and the
+key is inside a package, so the way in is to download that one package over HTTPS and hand it
+straight to dpkg. It is the only thing a station ever trusts on the strength of TLS alone.
+
+The one-line installer does this for you. These steps are for a machine you are wiring up by
+hand, or one taken over from an older station, which never runs the installer.
+
+```bash
+# Read the version out of the repository rather than guessing it: the keyring package is
+# versioned by commit count over packaging/apt.
+BASE=https://apt.example.com
+KEYRING="$(curl -fsSL "$BASE/dists/stable/main/binary-arm64/Packages" \
+  | awk '/^Filename:.*archive-keyring/ {print $2}')"
+curl -fsSLO "$BASE/$KEYRING"
+sudo dpkg -i "$(basename "$KEYRING")"
+```
+
+Then say which suite the machine follows, and apply it. The keyring package reads the channel
+when it is configured, so a channel written after it was installed needs the reinstall:
+
+```bash
+echo unstable | sudo tee /etc/backyardchirps/channel
+sudo apt-get install -y --reinstall backyardchirps-archive-keyring
+grep '^Suites:' /etc/apt/sources.list.d/backyardchirps.sources
+```
+
+## Moving an older station onto packages
+
+For a Pi set up before any of this: running from a checkout in `~/backyardchirps`, or from a
+release tarball under `/opt/backyardchirps`, with the units pointing into one of them. It happens
+once and it keeps every recording, because the data directory is already separate and never
+moves.
+
+The packages did carry a step that did this automatically. It was deleted once every station had
+moved across, and it is written up in [debian-packaging.md](debian-packaging.md).
 
 ```bash
 # 1. Stop the station.
 sudo systemctl stop backyardchirps-web backyardchirps-recorder
 
-# 2. Install a release over the top. It finds the existing data directory in
-#    /etc/default/backyardchirps, leaves .env and the database alone, and re-renders
-#    every unit to point at /opt/backyardchirps/current.
-sudo bash install.sh --tarball /tmp/backyardchirps-<version>.tar.zst
+# 2. Remove the units pointing into the checkout, so the packaged ones are not shadowed.
+#    systemd searches /etc before /usr, so anything left here wins for ever.
+sudo rm -f /etc/systemd/system/backyardchirps-*
+sudo systemctl daemon-reload
 
-# 3. Check it came up, then remove what the old layout needed.
+# 3. Install the packages over the top. They leave .env and the database where they are.
+curl -fsSL https://raw.githubusercontent.com/tapia/backyardchirps/main/install.sh | sudo bash
+
+# 4. Check it came up, then remove what the old layout needed.
 systemctl is-active backyardchirps-web
 rm -rf ~/backyardchirps
 sudo rm -f /etc/sudoers.d/backyardchirps-checkout
@@ -177,14 +223,19 @@ sudo apt-get purge nodejs
 ```
 
 The database is the same file throughout and no migration is reversed, so going back is
-restoring the old units and pointing them at the checkout again.
+restoring the old units and pointing them at whatever they used to run.
+
+For a station that came from a release tarball, add one thing to step 4: `/opt/backyardchirps`
+holds its old releases, and once the packaged station is answering they are only taking up space.
+Leave `/opt/backyardchirps/venv` alone, though. That directory belongs to the packages now.
 
 ## Leftovers from the rename
 
 The project was called `birds-recorder` before it was called `backyardchirps`. A station set up
-before that rename still carries root-owned files under the old name, and neither `install.sh` nor
-`uninstall.sh` removes them: both only touch what the current installer created. A fresh machine
-never has them, which is also why the container test cannot find them for you.
+before that rename still carries root-owned files under the old name.
+
+Nothing removes them for you. A fresh machine never has them, which is why no test finds them
+either, so this is for reading when a station does something a clean install cannot account for.
 
 Two have turned up so far:
 
@@ -226,76 +277,66 @@ reaches somebody's Pi.
 
 ## Testing an install without a Pi
 
-`tools/container/` boots a clean Debian trixie machine under systemd, stages a release tarball
-with `tools/build_tarball.py`, runs `install.sh` inside it, checks what came out, gives the
-station an owner and installs again to prove an update keeps it, updates it to a newer version,
-then uninstalls. Nothing has to be tagged or published, and the artifact under test is the one a
-user downloads. It covers everything except real audio.
+`tools/container/` boots a clean Debian trixie machine under systemd, builds the packages, and
+installs them with apt. It is where the maintainer scripts get debugged, since `preinst`,
+`postinst`, `prerm` and `postrm` hold every decision the old installer used to make.
 
 ```bash
 uv run --no-project --with pytest pytest tools/container -v -s
 uv run --no-project --with pytest pytest tools/container -v -s --keep-station
 ```
 
-It is pytest, but it is not part of the project suite: `tools/container` is outside
-`testpaths`, so `uv run pytest` never picks it up and a slow run stays something you ask for.
-`--no-project` keeps it out of the project environment, which none of it needs, and `-s` is
-what lets the fixtures report progress while they work.
+It is pytest, but it is not part of the project suite: `tools/container` is outside `testpaths`,
+so `uv run pytest` never picks it up and a slow run stays something you ask for. `--no-project`
+keeps it out of the project environment, which none of it needs, and `-s` is what lets the
+fixtures report progress while they work.
 
-`tools/container/pytest.ini` is why nothing else has to be passed. pytest reads one
-configuration file, the nearest one above the paths it was given, so that file is the whole
-configuration of a container run: no coverage report to overwrite `coverage.xml` with, and no
-`DJANGO_SETTINGS_MODULE`, which would otherwise wake pytest-django up and have it import
-settings that read `SECRET_KEY` from an environment CI does not set.
+`tools/container/pytest.ini` is why nothing else has to be passed. pytest reads one configuration
+file, the nearest one above the paths it was given, so that file is the whole configuration of a
+container run: no coverage report to overwrite `coverage.xml` with, and no
+`DJANGO_SETTINGS_MODULE`, which would otherwise wake pytest-django up and have it import settings
+that read `SECRET_KEY` from an environment CI does not set.
 
-One machine is walked through five states, each fixture in `conftest.py` building on the one
-before: installed, given an owner, installed again, updated, uninstalled. **The tests are written
-in that order and depend on it**, so a new one belongs next to the others sharing its fixture,
-never at the end. `--keep-station` leaves the container up to look around in, which is the first
-thing to reach for when one fails.
-
-The image is `debian:trixie`, matching what Raspberry Pi OS is built on. That is not a detail: a
-station builds against the interpreter apt installs, so the Debian release decides which Python
-the whole thing runs on.
+The image is `debian:trixie`, matching what Raspberry Pi OS is built on. That is not a detail: the
+Debian release decides which Python the virtualenv is built against, and the package says so with
+`Depends: python3.13`.
 
 Docker runs the station, and it needs a privileged container with a private cgroup namespace to
 boot an init process. Those flags are in `RUN_FLAGS` in `station.py`, with a comment on the one
 thing not to add back.
 
-`.github/workflows/installer.yml` runs the same test on every change to `install.sh`,
-`uninstall.sh`, `deploy/`, the tarball builder or the locked dependencies. It runs on arm64,
-since an installer proves little from a different architecture. When it fails it prints the tail
-of the station's install log into the job output, so the reason is visible without opening a
-container that no longer exists.
-
-## Testing a package install
-
-`test_container_apt.py` is the same idea for the Debian packages: a second machine, of the same
-image, installed with `apt` instead of `install.sh`. It is where the maintainer scripts get
-debugged, since `preinst`, `postinst`, `prerm` and `postrm` are what now hold every decision
-`install.sh` and `apply.sh` used to make.
-
-```bash
-uv run --no-project --with pytest pytest tools/container/test_container_apt.py -v -s
-uv run --no-project --with pytest pytest tools/container -v -s   # both chains
-```
+`.github/workflows/packages.yml` runs this on every change to `packaging/`, the package builders
+or the locked dependencies, on a runner that has the gettext a package build needs. When it fails
+it prints the tail of the station's install log into the job output, so the reason is visible
+without opening a container that no longer exists.
 
 The packages go into `/srv/apt` inside the machine and are read through a `file:` source, so
 nothing is served over HTTP and nothing is signed. What that skips is the transport, which is the
 part this project does not write; the download, the dependency resolution and the unpack are
 apt's real ones.
 
-One machine, walked through five states: installed, given an owner, upgraded to a newer app
-package, removed, purged. **The tests are written in that order and depend on it.** The last two
-take the station apart, so an assertion about a working one belongs above them.
+One machine, walked through seven states: installed, given an owner, upgraded by hand, updated by
+the station itself, rolled back out of that update, removed, purged. **The tests are written in
+that order and depend on it.** The last two take the station apart, so an assertion about a
+working one belongs above them.
 
 Building the packages is the slow part, minutes on a cold cache, and the fixtures do it by
 default. `--packages-dir DIR` installs .deb files that are already built, which is what a second
-run wants and what `packages.yml` passes so that CI builds them once.
+run wants and what `packages.yml` passes so that CI builds them once. Pass `-c
+tools/container/pytest.ini` along with it: the option is unknown until `conftest.py` loads, so
+pytest reads `DIR` as another test path and picks up `pyproject.toml` instead of the suite's own
+configuration.
 
-Two things this chain proves that no unit test can. A station compiles nothing: there is no `uv`
-and no compiler on the machine, and the virtualenv arrives built. And `apt remove` leaves the
-recordings while `apt purge` takes them, which is the distinction an owner is promised.
+```bash
+uv run --no-project --with pytest pytest -c tools/container/pytest.ini \
+    tools/container/test_container_apt.py -v -s --packages-dir build/packages
+```
+
+Three things this chain proves that no unit test can. A station compiles nothing: there is no
+`uv` and no compiler on the machine, and the virtualenv arrives built. `apt remove` leaves the
+recordings while `apt purge` takes them, which is the distinction an owner is promised. And the
+station can update and roll itself back, which is the pair of scripts that run as root and
+replace the code underneath the process running them.
 
 ## Where else to look
 
@@ -304,3 +345,4 @@ recordings while `apt purge` takes them, which is the distinction an owner is pr
 | [installation.md](../installation.md) | Installing a release, the path a user takes |
 | [architecture.md](architecture.md) | Runtime shape, backend layout, local setup |
 | [releases.md](releases.md) | Cutting a version and what ships in one |
+| [debian-packaging.md](debian-packaging.md) | Why the packaging is shaped the way it is, and what is left to do |
