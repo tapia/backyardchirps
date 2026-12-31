@@ -38,8 +38,8 @@ class GeoModel:
 
         allowed_species is the answer most callers want. This is for a caller covering
         many points and weeks, which is cheaper as one array kept at its element-wise
-        maximum than as thousands of sets to union: the label list is around eleven
-        thousand long, so resolving it once at the end rather than once per call is the
+        maximum than as thousands of sets to union: the label list runs to many thousands
+        of classes, so resolving it once at the end rather than once per call is the
         difference between seconds and minutes.
         """
         return self._run(latitude, longitude, week_48)
@@ -62,8 +62,10 @@ class GeoModel:
         return cast(np.ndarray, outputs[0][0])
 
     def _load_labels(self, labels_path: Path) -> dict[int, Species]:
-        # Each row is "taxon_id\tscientific name\tcommon name". Non-bird rows, such as
-        # mammals and insects, resolve to None and are dropped.
+        # Each row is "taxon_id\tscientific name\tcommon name". A name the taxonomy does
+        # not know resolves to None and is dropped. Mammals and insects are not: the
+        # taxonomy covers them, so they come back as species here and discard_non_birds
+        # takes them out once something has actually been heard.
         species_by_index: dict[int, Species] = {}
         for class_index, raw_line in enumerate(labels_path.read_text().splitlines()):
             columns = raw_line.split("\t")

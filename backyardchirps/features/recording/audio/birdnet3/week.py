@@ -5,7 +5,7 @@ from datetime import datetime
 
 def week_48_for(recorded_at: datetime) -> int:
     """
-    BirdNET's 48-week calendar index (1 to 48) for a date, the input GeoModel 3
+    BirdNET's 48-week calendar index (1 to 48) for a date, the input GeoModel
     expects for the week dimension.
     """
     day_of_year = recorded_at.timetuple().tm_yday
