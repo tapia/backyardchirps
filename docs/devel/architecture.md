@@ -57,6 +57,9 @@ Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), Node.js 18+, and `gette
 message catalogs. That floor is the version Raspberry Pi OS trixie ships, since a station builds
 against the system interpreter.
 
+On Linux, also install `libportaudio2`. The macOS wheel carries PortAudio with it, the Linux one
+does not, and the recorder fails to import without it.
+
 ```bash
 uv sync
 cp .env.example .env              # SECRET_KEY is the only required value
