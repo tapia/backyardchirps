@@ -77,6 +77,24 @@
 
     <div v-if="refusal" class="alert alert-warning py-2 mb-4">{{ refusal }}</div>
 
+    <div v-if="status?.microphone?.alert" class="alert alert-danger py-2 mb-4 microphone-alert">
+      <div>
+        <i class="bi bi-mic-mute-fill me-2" aria-hidden="true"></i>
+        <span>{{ microphoneMessage }}</span>
+        <span class="microphone-hint d-block">{{
+          t('page.serverStatus.microphoneHardwareHint')
+        }}</span>
+      </div>
+      <button
+        type="button"
+        class="btn btn-sm btn-outline-light flex-shrink-0"
+        :disabled="clearingMicrophoneAlert"
+        @click="clearMicrophoneAlert"
+      >
+        {{ t('page.serverStatus.microphoneAcknowledge') }}
+      </button>
+    </div>
+
     <div v-if="!status" class="text-muted small">{{ t('common.loading') }}</div>
 
     <div v-else-if="status" class="status-grid">
@@ -152,16 +170,20 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useServerStatus } from '../composables/useServerStatus.js'
 import {
+  acknowledgeMicrophoneOutages,
   checkForUpdate,
   fetchAvailableUpdate,
   fetchUpdateProgress,
   rollbackUpdate,
   startUpdate,
 } from '../api/index.js'
+import { formatDateTime } from '../dates.js'
 import ServerStatusMetricCard from '../components/common/ServerStatusMetricCard.vue'
 
 const { t, te } = useI18n()
-const { status, start, stop } = useServerStatus()
+const { status, refresh, start, stop } = useServerStatus()
+
+const clearingMicrophoneAlert = ref(false)
 
 // Fetched once rather than polled with the metrics beside it. The answer comes from a
 // stored result that a timer refreshes daily, so polling it every five seconds would ask
@@ -298,6 +320,32 @@ async function poll() {
   if (polled?.state && polled.state !== 'running') stopPolling()
 }
 
+// The microphone warning survives the outage that caused it, so it has to say whether the
+// station is still deaf right now or recovered on its own a while ago. An open outage is
+// one with no end.
+const microphoneMessage = computed(() => {
+  const microphone = status.value?.microphone
+  if (!microphone?.alert) return ''
+  if (!microphone.last_back_at) {
+    return t('page.serverStatus.microphoneStillLost', {
+      at: formatDateTime(microphone.last_lost_at),
+    })
+  }
+  return t('page.serverStatus.microphoneRecovered', microphone.outage_count, {
+    named: { count: microphone.outage_count, at: formatDateTime(microphone.last_lost_at) },
+  })
+})
+
+async function clearMicrophoneAlert() {
+  clearingMicrophoneAlert.value = true
+  try {
+    await acknowledgeMicrophoneOutages()
+    await refresh()
+  } finally {
+    clearingMicrophoneAlert.value = false
+  }
+}
+
 const updateTooltip = computed(() => {
   if (!update.value?.released) {
     return t('page.serverStatus.updateChangelog')
@@ -352,6 +400,19 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.microphone-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.microphone-hint {
+  margin-top: 0.15rem;
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+
 .version-badge {
   padding: 0.1rem 0.4rem;
   border: 1px solid var(--border-soft);

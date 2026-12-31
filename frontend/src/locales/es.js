@@ -103,6 +103,13 @@ export default {
         '{depth} en cola (máx {peak}) · {analysisMs} / {budgetMs} ms por clip',
       recorderOffline: 'Grabador apagado',
       notAvailable: 'N/D',
+      microphoneStillLost:
+        'No llega audio a la estación desde las {at}. El grabador se reinicia hasta que el micrófono vuelva a responder.',
+      microphoneRecovered:
+        'El micrófono dejó de enviar audio a las {at}, y la estación volvió a grabar por su cuenta. | El micrófono ha dejado de enviar audio {count} veces, la última a las {at}. La estación volvió a grabar por su cuenta cada vez.',
+      microphoneHardwareHint:
+        'Un micrófono que se desconecta a menudo suele ser un dispositivo USB al que le falta corriente, o un cable en mal estado.',
+      microphoneAcknowledge: 'Descartar este aviso',
       updateAvailable: 'La versión {version} está disponible',
       updateReleased: 'publicada el {released}',
       updateChangelog: 'Qué ha cambiado',

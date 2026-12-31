@@ -102,6 +102,13 @@ export default {
         '{depth} queued (peak {peak}) · {analysisMs} / {budgetMs} ms per clip',
       recorderOffline: 'Recorder offline',
       notAvailable: 'N/A',
+      microphoneStillLost:
+        'No audio has reached the station since {at}. The recorder is restarting until the microphone answers again.',
+      microphoneRecovered:
+        'The microphone stopped sending audio at {at}, and the station started recording again by itself. | The microphone has stopped sending audio {count} times, the last at {at}. The station started recording again by itself each time.',
+      microphoneHardwareHint:
+        'A microphone that keeps dropping off is usually a USB device short of power, or a bad cable.',
+      microphoneAcknowledge: 'Clear this warning',
       updateAvailable: 'Version {version} is available',
       updateReleased: 'released {released}',
       updateChangelog: 'What changed',

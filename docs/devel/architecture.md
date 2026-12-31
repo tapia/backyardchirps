@@ -40,6 +40,17 @@ missing the next start fails too, and systemd keeps retrying every ten seconds u
 A quiet garden never reaches the timeout, since clips arrive at one per `step_duration` whether
 or not anything is singing.
 
+Recovering that quickly is also what makes the problem invisible, so the recorder writes the
+absence down before it stops. A `StoredAudioOutage` row opens when it gives up waiting and
+closes when a later recorder records its first clip, which is proof the device is answering in a
+way a stream that merely opened is not. One absence is one row however many times systemd
+restarts inside it, because the restarts in between never record anything and the row is only
+opened when none is open. The rows stay until an admin clears them, which is what lets the
+server-status page warn about an outage that ended hours ago, and count the ones before it. That
+count is the real signal: a single outage is bad luck, a rising count is a dongle on its way out.
+This is the recorder's own account of what happened rather than a guess from a missing
+heartbeat, so a recorder restarted by a deploy or a settings change never produces a row.
+
 ## Local setup
 
 Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), Node.js 18+, and `gettext` for the

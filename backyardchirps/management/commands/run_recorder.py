@@ -2,15 +2,18 @@ import logging
 import queue
 import signal
 import time
+from datetime import timedelta
 from typing import Any
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
+from django.utils import timezone
 
 from backyardchirps.features.detections import queries as detection_queries
 from backyardchirps.features.detections.entity import Detection
 from backyardchirps.features.notifications.logic import Notifier
+from backyardchirps.features.recording import queries as recording_queries
 from backyardchirps.features.recording.audio.birdnet3.analyzer import BirdNet3Analyzer
 from backyardchirps.features.recording.audio.detection import AnalysisResult
 from backyardchirps.features.recording.audio.detection import discard_non_birds
@@ -67,6 +70,7 @@ class Command(BaseCommand):
             write_heartbeat(queue_monitor.to_heartbeat())
             last_heartbeat_at = time.monotonic()
             last_clip_at = time.monotonic()
+            first_clip_recorded = False
 
             while self.running:
                 try:
@@ -75,6 +79,9 @@ class Command(BaseCommand):
                     self._fail_if_the_microphone_is_gone(last_clip_at)
                     continue
                 last_clip_at = time.monotonic()
+                if not first_clip_recorded:
+                    first_clip_recorded = True
+                    self._note_that_audio_is_back()
 
                 # A microphone that comes and goes, a model that chokes on one clip, a
                 # database locked by the web process: none of those are worth ending the
@@ -124,9 +131,29 @@ class Command(BaseCommand):
         silent_seconds = time.monotonic() - last_clip_at
         if silent_seconds < settings.RECORDING["no_audio_timeout"]:
             return
+        # Written down before stopping, because the restart that follows is what makes
+        # this invisible otherwise: the recorder is usually back within a minute, so an
+        # admin who is not looking at that exact minute would never learn the microphone
+        # had gone. The row stays until someone clears it.
+        try:
+            recording_queries.open_audio_outage(timezone.now() - timedelta(seconds=silent_seconds))
+        except Exception:
+            logger.exception("Could not record that the microphone stopped sending audio")
         raise CommandError(
             f"No audio from the microphone for {silent_seconds:.0f}s. Stopping so that the stream is opened again."
         )
+
+    def _note_that_audio_is_back(self) -> None:
+        """
+        Close an outage left open by an earlier recorder, on the first clip of this one.
+
+        The first clip is the proof, not the start: opening the stream succeeds against a
+        device that then sends nothing, and that is still an outage.
+        """
+        try:
+            recording_queries.close_audio_outage(timezone.now())
+        except Exception:
+            logger.exception("Could not record that the microphone is sending audio again")
 
     def _settings_have_moved_on(self, startup_settings: RecorderStartupSettings) -> bool:
         """

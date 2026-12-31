@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from backyardchirps.features.recording import queries as recording_queries
 from backyardchirps.features.settings.logic import Settings
 from backyardchirps.features.settings.logic import SettingsKey
 from backyardchirps.settings.app_settings import SERVER_STATUS_THRESHOLDS
@@ -38,6 +39,7 @@ def server_status(request: Request) -> Response:
     memory_alert = memory_percent >= SERVER_STATUS_THRESHOLDS["memory_percent"]
     disk_alert = disk_percent >= disk_percent_threshold
     queue = _sound_processing_queue()
+    microphone = _microphone()
 
     return Response(
         {
@@ -55,7 +57,15 @@ def server_status(request: Request) -> Response:
             "disk_percent": disk_percent,
             "disk_alert": disk_alert,
             "sound_processing_queue": queue,
-            "alert": cpu_temperature_alert or cpu_load_alert or memory_alert or disk_alert or queue["alert"],
+            "microphone": microphone,
+            "alert": (
+                cpu_temperature_alert
+                or cpu_load_alert
+                or memory_alert
+                or disk_alert
+                or queue["alert"]
+                or microphone["alert"]
+            ),
             "thresholds": {
                 "cpu_temperature": SERVER_STATUS_THRESHOLDS["cpu_temperature"],
                 "cpu_load": SERVER_STATUS_THRESHOLDS["cpu_load"],
@@ -65,6 +75,35 @@ def server_status(request: Request) -> Response:
             },
         }
     )
+
+
+@api_view(["POST"])
+@permission_classes([IsAdminUser])
+def acknowledge_microphone_outages(request: Request) -> Response:
+    """
+    Clear the microphone warning, and with it the badge in the navbar.
+    """
+    recording_queries.acknowledge_audio_outages()
+    return Response(_microphone())
+
+
+def _microphone() -> dict[str, Any]:
+    """
+    Whether the microphone has stopped sending audio since an admin last cleared the
+    warning, how many times, and when it last happened.
+
+    This is the recorder's own record rather than a guess from a missing heartbeat, so a
+    recorder restarted by a deploy or a settings change never shows up here. The alert
+    stays until it is cleared: the recorder is usually recording again within a minute, and
+    a warning that only lasted that long would be missed every time.
+    """
+    report = recording_queries.audio_outage_report()
+    return {
+        "outage_count": report.unacknowledged_count,
+        "alert": report.unacknowledged_count > 0,
+        "last_lost_at": report.last_outage.started_at if report.last_outage else None,
+        "last_back_at": report.last_outage.ended_at if report.last_outage else None,
+    }
 
 
 def _sound_processing_queue() -> dict[str, Any]:
