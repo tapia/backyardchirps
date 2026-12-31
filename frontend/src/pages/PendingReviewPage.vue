@@ -50,6 +50,19 @@
     </div>
 
     <template v-else>
+      <div class="d-flex align-items-center mb-2">
+        <button
+          class="row-check select-all-check"
+          :class="{ 'row-check--on': allSelectionState !== 'none' }"
+          role="checkbox"
+          :aria-checked="allSelectionState === 'all'"
+          @click="toggleSelectAll"
+        >
+          <i class="bi" :class="allCheckIcon"></i>
+          <span class="select-all-label">{{ t('page.pending.selectAll') }}</span>
+        </button>
+      </div>
+
       <!-- Date view: flat chronological list; a row opens the validation modal -->
       <template v-if="sort === 'date'">
         <TransitionGroup tag="div" class="stat-card-warm" name="pending-row">
@@ -347,6 +360,27 @@ function clearSelection() {
   selectedIds.value = new Set()
 }
 
+// 'none' | 'some' | 'all' over the whole queue, driving the select-all checkbox.
+// `removeDetection` prunes the selection, so a plain size comparison is enough.
+const allSelectionState = computed(() => {
+  if (selectedIds.value.size === 0) return 'none'
+  return selectedIds.value.size === detections.value.length ? 'all' : 'some'
+})
+
+const allCheckIcon = computed(() => {
+  if (allSelectionState.value === 'all') return 'bi-check-square-fill'
+  if (allSelectionState.value === 'some') return 'bi-dash-square-fill'
+  return 'bi-square'
+})
+
+function toggleSelectAll() {
+  if (allSelectionState.value === 'all') {
+    clearSelection()
+  } else {
+    selectedIds.value = new Set(detections.value.map((detection) => detection.id))
+  }
+}
+
 // 'none' | 'some' | 'all', driving the group header's tri-state checkbox.
 function groupSelectionState(group) {
   let selectedInGroup = 0
@@ -420,6 +454,11 @@ function toggleSpeciesCollapse(scientificName) {
 function removeDetection(detectionId) {
   detections.value = detections.value.filter((detection) => detection.id !== detectionId)
   totalCount.value = detections.value.length
+  if (selectedIds.value.has(detectionId)) {
+    const next = new Set(selectedIds.value)
+    next.delete(detectionId)
+    selectedIds.value = next
+  }
 }
 
 function onValidate(recording) {
@@ -586,6 +625,17 @@ onMounted(initializePage)
 }
 .group-check {
   font-size: 1.2rem;
+}
+.select-all-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 6px 2px 0;
+}
+.select-all-label {
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 500;
 }
 
 .bulk-action-bar {

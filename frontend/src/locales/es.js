@@ -58,6 +58,7 @@ export default {
       title: 'Grabaciones pendientes',
       count: '{n} grabaciones de {speciesCount} especies pendientes de revisión',
       empty: 'Sin grabaciones pendientes. ¡Todo en orden!',
+      selectAll: 'Seleccionar todas',
       select: 'Seleccionar grabación',
       selectGroup: 'Seleccionar todo el grupo',
       selected: '{n} seleccionadas',

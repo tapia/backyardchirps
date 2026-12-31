@@ -58,6 +58,7 @@ export default {
       title: 'Pending Review',
       count: '{n} recordings from {speciesCount} species pending review',
       empty: 'No pending recordings. All clear!',
+      selectAll: 'Select all',
       select: 'Select recording',
       selectGroup: 'Select all in group',
       selected: '{n} selected',
