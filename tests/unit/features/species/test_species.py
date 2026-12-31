@@ -36,8 +36,11 @@ def test_construction_with_unknown_name_raises() -> None:
 def test_slug_and_common_name_delegate_to_taxonomy() -> None:
     species = Species("Turdus merula")
     assert species.slug == "turdus-merula"
-    assert species.common_name("en") == "Common Blackbird"
-    assert species.common_name("es") == "Mirlo Común"
+    # Compared without case, because upstream restyles its own names: the Spanish one went
+    # from "Mirlo Común" to "Mirlo común" in November 2026. What this checks is that the
+    # language is picked, not how the name is capitalized.
+    assert species.common_name("en").lower() == "common blackbird"
+    assert species.common_name("es").lower() == "mirlo común"
 
 
 def test_is_bird_true_for_bird() -> None:

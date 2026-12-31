@@ -58,7 +58,11 @@ def test_get_external_links_builds_urls() -> None:
     links = taxonomy.get_external_links("Turdus merula", "es")
     assert links["ebird"] == "https://ebird.org/species/eurbla"
     assert links["seo"] == "https://seo.org/ave/mirlo-comun/"
-    assert links["wikipedia"] == "https://es.wikipedia.org/wiki/Turdus%20merula"
+    # The Wikipedia link is copied from the taxonomy, so the only part of it that is ours
+    # is the language. Upstream wrote the space as %20 until October 2026 and writes it as
+    # an underscore now, which says nothing about this code either way.
+    assert links["wikipedia"].startswith("https://es.wikipedia.org/wiki/")
+    assert "merula" in links["wikipedia"].lower()
 
 
 def test_get_external_links_returns_none_for_missing_data() -> None:

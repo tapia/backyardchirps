@@ -104,6 +104,13 @@ out of the full taxonomy in `generated/`. Selection is deterministic and entries
 unchanged, so the seed is a real sample of the upstream shape. The species the tests spell out
 are named in that script.
 
+Nothing refreshes the seed on its own, and a pull request only ever reads the copy in the
+repository, so an upstream change to a value a test spells out appears in the nightly taxonomy
+job and nowhere else. That is usually what a failure there means: refresh the seed, then fix the
+assertion that named the old value. Both changes behind the failures in late 2026 were
+cosmetic, Spanish common names moving to sentence case and Wikipedia links writing the space as
+an underscore.
+
 Both the download and the seed are checked before anything is written: `check_taxonomy` in
 `integrations/birdnet.py` refuses a payload that is not a list, that holds fewer species than a
 real taxonomy does, or whose entries have lost a field the app reads. That guard runs on a
