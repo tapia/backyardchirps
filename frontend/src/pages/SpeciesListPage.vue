@@ -24,17 +24,6 @@
           <button
             type="button"
             class="btn"
-            :class="chartMode === 'ribbon' ? 'btn-primary' : 'btn-outline-primary'"
-            v-bs-tooltip="t('page.species.ribbonChart')"
-            :aria-label="t('page.species.ribbonChartLabel')"
-            @click="setChartMode('ribbon')"
-          >
-            <i class="bi bi-bezier2"></i>
-            <span class="d-none d-sm-inline ms-1">{{ t('page.species.ribbonChartLabel') }}</span>
-          </button>
-          <button
-            type="button"
-            class="btn"
             :class="chartMode === 'hourly' ? 'btn-primary' : 'btn-outline-primary'"
             v-bs-tooltip="t('page.species.hourlyChart')"
             :aria-label="t('page.species.hourlyChartLabel')"
@@ -79,17 +68,6 @@
         <SpeciesComparisonViolinChart
           v-if="chartSeries.length"
           :series="chartSeries"
-          :granularity="chartGranularity"
-          class="mb-3"
-        />
-        <div v-else class="stat-card-warm mb-3 chart-empty-placeholder">
-          <span class="small text-warm-muted">{{ t('page.species.empty') }}</span>
-        </div>
-      </template>
-      <template v-else-if="chartMode === 'ribbon'">
-        <SpeciesRibbonChart
-          v-if="ribbonSeries.length"
-          :series="ribbonSeries"
           :granularity="chartGranularity"
           class="mb-3"
         />
@@ -173,7 +151,7 @@
 </template>
 
 <script setup>
-import { ref, computed, inject, watch } from 'vue'
+import { ref, inject, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as api from '../api/index.js'
 import { speciesRoute } from '../links.js'
@@ -182,7 +160,6 @@ import SpeciesGridCard from '../components/species/SpeciesGridCard.vue'
 import SpeciesListRow from '../components/species/SpeciesListRow.vue'
 import SpeciesComparisonViolinChart from '../components/charts/SpeciesComparisonViolinChart.vue'
 import SpeciesHourlyHeatmapChart from '../components/charts/SpeciesHourlyHeatmapChart.vue'
-import SpeciesRibbonChart from '../components/charts/SpeciesRibbonChart.vue'
 import { readChartMode, writeChartMode } from '../chartModeStorage.js'
 import { usePeriodSelection } from '../composables/usePeriodSelection.js'
 
@@ -203,18 +180,6 @@ const viewMode = ref(window.innerWidth < 576 ? 'list' : 'grid')
 const selectedSlugs = ref(new Set())
 const chartSeries = ref([])
 const chartGranularity = ref('day')
-
-// The ribbon chart colours its species in the order of the list below it, so the timeline
-// series are put in that order before they reach it.
-const ribbonSeries = computed(() => {
-  const listPositions = new Map(species.value.map((entry, index) => [entry.scientific_name, index]))
-  const unlisted = species.value.length
-  return [...chartSeries.value].sort(
-    (first, second) =>
-      (listPositions.get(first.scientific_name) ?? unlisted) -
-      (listPositions.get(second.scientific_name) ?? unlisted),
-  )
-})
 
 // How many species the chart shows. Unlike the period filter, this scopes
 // only the chart: it caps the selection and seeds it with the most frequent
@@ -314,8 +279,8 @@ watch([start, end, lang], fetchSpecies)
 // Every input change (period, language) reassigns
 // selectedSlugs in fetchSpecies, and toggling a card reassigns it too, so a
 // single watch keeps every chart in sync with the selection. The timeline
-// data, which the violin and the ribbon chart share, is refetched eagerly;
-// the hourly chart is lazy and only refetches when shown.
+// data is refetched eagerly; the hourly chart is lazy and only refetches when
+// shown.
 watch(selectedSlugs, () => {
   fetchChart()
   hourlyStale.value = true

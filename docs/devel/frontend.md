@@ -69,7 +69,7 @@ Check this list before writing a helper.
 | `SpeciesSearchPicker` | Debounced taxonomy search input plus result list |
 | `SlidePanel` | A full-height sliding panel for one focused task, mostly on mobile. Takes `title`, emits `close` |
 | `ConfirmDialog` | Confirming a destructive action. Never use the browser's `confirm()` |
-| `charts/chartStyle.js` | Any chart: the font stacks (`axisText`, `HEADER_FONT`, `RIBBON_FONT`) and the dark tooltip (`TOOLTIP_STYLE`) |
+| `charts/chartStyle.js` | Any chart: the font stacks (`axisText`, `HEADER_FONT`) and the dark tooltip (`TOOLTIP_STYLE`) |
 | `.chart-tooltip-title`, `.chart-tooltip-swatch` | The first line and the colour square in a tooltip's HTML, from `style.css` |
 | `charts/speciesTooltip.js` | A tooltip card listing every species of one column, with a header and the hovered row marked: its settings (`SPECIES_TOOLTIP`) and its HTML (`speciesTooltipHtml`). The layout is the `.species-tooltip__*` classes in `style.css` |
 | `charts/chartLabels.js` | Hour labels (`formatHourOfDay`), timeline labels and their spacing (`timelineLabelIndexes`, `timelineLabelStep`), species names broken into lines |
@@ -80,9 +80,6 @@ Check this list before writing a helper.
 Each chart builds its ECharts option in a `computed` and passes it to `<VChart>`, which applies
 it again whenever the data changes and, with `autoresize`, whenever the card changes size. There
 is no drawing code: hover highlights, tooltips, legends and label placement are all options.
-The one exception is the species ranking chart. No ready-made chart type can re-order the
-species in every column, so it is a `custom` series whose `renderItem` returns the shape of each
-ribbon, placed with `api.coord`, while ECharts still draws the axes and the tooltip.
 Tooltips with rich content return HTML from `formatter`, with every piece of text escaped by
 `format.encodeHTML`.
 
@@ -100,10 +97,10 @@ Things ECharts 6 does that are easy to trip over:
 - **Rules for narrow charts go in `media` at the top level of the option.** The older form, with
   the settings under `baseOption`, makes ECharts warn about a timeline component nobody uses.
 - **A tooltip with `trigger: 'axis'` is only rebuilt when the pointer reaches another column.**
-  When its content depends on more than the column, such as the species under the pointer in
-  the species ranking chart, dispatch `hideTip` and then `showTip` to make ECharts build it again.
+  When its content depends on more than the column, dispatch `hideTip` and then `showTip` to
+  make ECharts build it again.
 - **`hideOverlap` hides labels unevenly and does not keep them inside the chart.** The species
-  ranking chart picks its own label spacing from its width instead.
+  comparison chart picks its own label spacing instead, with `timelineLabelIndexes`.
 - **Give a chart its height with `:style`, not with `v-bind()` in the `<style>` block.** Vue sets
   that variable only after ECharts has measured the element, which then warns that its height
   is 0.
