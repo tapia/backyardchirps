@@ -17,16 +17,22 @@ def refresh_birdnet3_model(model_destination: Path, labels_destination: Path) ->
     The model comes down only when the local copy is missing or its size differs from
     the published one, so this is cheap to run on a schedule. A running recorder stays
     on the model it loaded at startup and has to be restarted to pick up a new one.
+
+    The labels are written again whenever the model is, and not only when they are
+    missing. Line N of the file names output class N, so labels left over from an
+    earlier model would rename every species the new one reports.
     """
     written = []
 
+    model_was_written = False
     if _has_published_size(model_destination, zenodo.BIRDNET3_MODEL_SIZE):
         logger.info("BirdNET 3 model is up to date")
     else:
         zenodo.download_file(zenodo.BIRDNET3_MODEL_URL, model_destination)
         written.append(model_destination.name)
+        model_was_written = True
 
-    if labels_destination.exists():
+    if labels_destination.exists() and not model_was_written:
         logger.info("BirdNET 3 labels are up to date")
     else:
         labels = _scientific_names_from_csv(zenodo.fetch_labels_csv())
@@ -40,7 +46,7 @@ def refresh_birdnet3_model(model_destination: Path, labels_destination: Path) ->
 
 def refresh_geomodel(model_destination: Path, labels_destination: Path) -> list[str]:
     """
-    Download the GeoModel 3 model and its labels from the release that publishes them,
+    Download the GeoModel model and its labels from the release that publishes them,
     and return the names of the files that were actually written.
 
     A file comes down only when the local copy is missing or its size differs from the
@@ -78,11 +84,10 @@ def _scientific_names_from_csv(csv_text: str) -> list[str]:
     """
     Pull the scientific names out of the BirdNET 3 label CSV, sorted by class index so
     that line N is the species for output class N.
+
+    The 16 classes for other sounds, such as Siren and Chainsaw, carry their name in the
+    same column and are kept. They resolve to no species, which leaves them out of the
+    detections and in the raw candidates, where they say what the model actually heard.
     """
-    reader = csv.reader(io.StringIO(csv_text), delimiter=";")
-    header = next(reader)
-    # The first field carries a UTF-8 BOM, so match the index column by suffix.
-    index_column = next(column for column, field in enumerate(header) if field.endswith("idx"))
-    scientific_column = header.index("sci_name")
-    rows = sorted((row for row in reader if row), key=lambda row: int(row[index_column]))
-    return [row[scientific_column] for row in rows]
+    rows = sorted(csv.DictReader(io.StringIO(csv_text)), key=lambda row: int(row["ix"]))
+    return [row["scientific_name"] for row in rows]

@@ -108,17 +108,19 @@ CLIPS: _ClipsSettings = {
 # ---------------------------------------------------------------------------
 # BirdNET 3: a single large ONNX file covering birds worldwide, run straight
 # through onnxruntime, so nothing here needs TensorFlow. It narrows down to the
-# species plausible at the station with GeoModel 3, which keeps the acoustic model
-# and the range model on the same generation.
+# species plausible at the station with GeoModel, whose version moves on its own:
+# the two are matched by species name rather than by class index, so neither has to
+# wait for the other.
 # ---------------------------------------------------------------------------
 BIRDNET_3: _Birdnet3Settings = {
     # The model takes 3 seconds (window_samples) of mono audio at this rate.
     "target_sample_rate": 32000,
     "window_samples": 96000,
     # A species counts as present here once GeoModel gives it at least this
-    # occurrence probability. BirdNET V3 publishes no recommended value, so this one
-    # carries over from V2's location filter. Tune it by observation.
-    "geomodel_threshold": 0.03,
+    # occurrence probability, which is the value its release recommends. At this line
+    # it turns away 1.2% of the detections that are probably real and 28.4% of the ones
+    # that probably are not. Tune it by observation.
+    "geomodel_threshold": 0.1,
     # How many cores one inference may use. This is a power setting rather than a speed
     # one. A USB microphone takes its 5 V from the same rail as the SoC, so every core
     # going from idle to full at once puts a burst of hiss into the recording, once per

@@ -288,9 +288,9 @@ The user-facing account of all this is in [using the site](../using-the-site.md)
 `BirdNet3Analyzer` (`recording/audio/birdnet3/analyzer.py`) is the only acoustic model, built
 once by `run_recorder.py` from the station's coordinates and `analysis_min_confidence`. It
 returns an `Analysis`, bundling the resolved `results` that feed the pipeline with the full
-`raw_candidates` kept for the record. Its location filter is GeoModel 3
-(`birdnet3/geomodel.py`), so the acoustic model and the range model stay on the same generation.
-Everything runs through onnxruntime, and nothing in the project needs TensorFlow.
+`raw_candidates` kept for the record. Its location filter is GeoModel
+(`birdnet3/geomodel.py`). Everything runs through onnxruntime, and nothing in the project needs
+TensorFlow.
 
 Three things to know about BirdNET 3 on a Pi. It is heavy: a large fp32 ONNX needing a comparable
 amount of extra RAM, and slower inference, against a clip arriving every 1.5 s. Its
@@ -306,17 +306,22 @@ a burst of broadband hiss, once per clip, which is audible in the saved audio. F
 the step smaller. Inference gets slower in exchange, and it has to stay under `step_duration`, or
 the clip queue grows without bound.
 
-GeoModel 3 is a small ONNX that turns `[latitude, longitude, week]` into an occurrence
+GeoModel is a small ONNX that turns `[latitude, longitude, week]` into an occurrence
 probability per species, which limits BirdNET 3 to the species plausible at the station that
-week. `geomodel_threshold` (0.03) is the probability at which a species counts as present.
-BirdNET V3 publishes no recommended value, so tune it by observation. With no location
-configured, BirdNET 3 runs unfiltered. The acoustic model and GeoModel ship different label
-sets, so species are matched by `Species` identity rather than by class index.
+week. `geomodel_threshold` (0.1) is the probability at which a species counts as present, the
+value its release recommends: at that line it turns away 1.2% of the detections that are
+probably real and 28.4% of the ones that probably are not. With no location configured,
+BirdNET 3 runs unfiltered. The acoustic model and GeoModel ship different label sets, so
+species are matched by `Species` identity rather than by class index, which is also why their
+versions move independently: GeoModel 4 filters the BirdNET 3 acoustic model without either
+having to wait for the other.
 
 Both BirdNET 3 files are global rather than per-location and are git-ignored, downloaded by
 `download_birdnet3_model` (Zenodo for the acoustic model, a GitHub release for GeoModel) on
 every deploy before the recorder restarts. A file comes down only when it is missing or its
 size differs from the published one, which is also how a station moves to a newer GeoModel.
+The acoustic labels are the exception: they are written again whenever the model is, because
+line N of the file names output class N and a stale label file would rename every species.
 
 ### What a detection carries
 
