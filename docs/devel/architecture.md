@@ -57,8 +57,9 @@ Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), Node.js 18+, and `gette
 message catalogs. That floor is the version Raspberry Pi OS trixie ships, since a station builds
 against the system interpreter.
 
-On Linux, also install `libportaudio2`. The macOS wheel carries PortAudio with it, the Linux one
-does not, and the recorder fails to import without it.
+Running the recorder on Linux also needs `libportaudio2`, since the macOS wheel carries PortAudio
+with it and the Linux one does not. The test suite needs neither that package nor a sound server:
+it stands sounddevice in wherever a test reaches the recorder.
 
 ```bash
 uv sync
