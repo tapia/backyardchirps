@@ -13,9 +13,12 @@ import subprocess
 import tarfile
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
+import requests
 from django.conf import settings
+from django.core.management import call_command
 
 from backyardchirps.features.region_packs import install_status
 from backyardchirps.features.region_packs import logic as region_packs_logic
@@ -23,6 +26,7 @@ from backyardchirps.features.region_packs.entity import BoundingBox
 from backyardchirps.features.region_packs.entity import RegionPack
 from backyardchirps.features.settings.logic import Settings
 from backyardchirps.features.settings.logic import SettingsKey
+from backyardchirps.features.species import seasonality
 from backyardchirps.integrations import region_packs
 
 pytestmark = pytest.mark.django_db
@@ -430,3 +434,82 @@ def test_choosing_another_pack_while_one_runs_hands_it_over_rather_than_starting
     assert progress is not None
     assert progress.pack_id == "a-region"
     assert progress.state is install_status.InstallState.RUNNING
+
+
+# --- the daily update ----------------------------------------------------------
+
+
+def test_the_daily_update_installs_a_rebuilt_pack(
+    tmp_path: Path,
+    data_dir: Path,
+    install_status_file: Path,
+    serve_locally_in_chunks: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    region_packs_logic.install(_pack_for(_build_archive(tmp_path, "a-region")))
+    rebuilt = _pack_for(_build_archive(tmp_path, "a-region", version="2026-09-01"), version="2026-09-01")
+    monkeypatch.setattr(region_packs, "fetch_index", lambda: [_index_entry(rebuilt)])
+
+    call_command("update_region_pack")
+
+    assert region_packs_logic.installed_region_pack_version() == "2026-09-01"
+    progress = install_status.read()
+    assert progress is not None
+    assert progress.state is install_status.InstallState.DONE
+
+
+@pytest.mark.parametrize("situation", ["same version", "not in the index", "nothing installed", "install running"])
+def test_the_daily_update_leaves_the_station_alone(
+    situation: str,
+    tmp_path: Path,
+    data_dir: Path,
+    install_status_file: Path,
+    serve_locally: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if situation != "nothing installed":
+        region_packs_logic.install(_pack_for(_build_archive(tmp_path, "a-region")))
+    version = "2026-08-16" if situation == "same version" else "2026-09-01"
+    pack_id = "another-region" if situation == "not in the index" else "a-region"
+    published = _pack_for(_build_archive(tmp_path, pack_id, version=version), pack_id=pack_id, version=version)
+    monkeypatch.setattr(region_packs, "fetch_index", lambda: [_index_entry(published)])
+    if situation == "install running":
+        install_status.started("a-region", published.size_bytes)
+    version_before = region_packs_logic.installed_region_pack_version()
+    downloads: list[RegionPack] = []
+    monkeypatch.setattr(region_packs_logic, "install_the_wanted_pack", downloads.append)
+
+    call_command("update_region_pack")
+
+    assert downloads == []
+    assert region_packs_logic.installed_region_pack_version() == version_before
+
+
+def test_the_daily_update_survives_an_index_it_cannot_reach(
+    tmp_path: Path, data_dir: Path, serve_locally: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    region_packs_logic.install(_pack_for(_build_archive(tmp_path, "a-region")))
+    monkeypatch.setattr(region_packs, "fetch_index", Mock(side_effect=requests.ConnectionError))
+
+    call_command("update_region_pack")
+
+    assert region_packs_logic.installed_region_pack_version() == "2026-08-16"
+
+
+def test_a_process_that_did_not_install_the_pack_still_reads_the_new_one(
+    tmp_path: Path, data_dir: Path, serve_locally: None, settings: Any
+) -> None:
+    """
+    The timer installs in its own process, so a web worker is never told. It has to see
+    that the directory changed, even though a rebuilt pack sits at the same path.
+    """
+    settings.EBIRD_DATA_DIR = Path(settings.SPECIES_RUNTIME_DIR) / "ebird_occurrence"
+    region_packs_logic.install(_pack_for(_build_archive(tmp_path, "a-region")))
+    before = seasonality._get_predictor()
+    assert seasonality._get_predictor() is before
+
+    region_packs_logic.install(
+        _pack_for(_build_archive(tmp_path, "a-region", version="2026-09-01"), version="2026-09-01")
+    )
+
+    assert seasonality._get_predictor() is not before

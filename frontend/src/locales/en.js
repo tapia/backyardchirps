@@ -158,7 +158,7 @@ export default {
       lat: 'Latitude',
       regionPack: 'Region pack',
       regionPackHint:
-        'A region pack holds the seasonal charts, the range maps and the reference recordings for the part of the world this station sits in. Without one the site works, but a species page shows none of them.',
+        'A region pack holds the seasonal charts, the range maps and the reference recordings for the part of the world this station sits in. Without one the site works, but a species page shows none of them. New builds of the installed pack are downloaded automatically once a day.',
       regionPackInstalled: 'Installed: {name}',
       regionPackCovers: '{name} covers this station.',
       regionPackMiss:

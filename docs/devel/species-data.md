@@ -70,8 +70,8 @@ species page draws as a dash. `reference_calls.py` reads the file field by field
 anything it does not understand, the way the packs index is read.
 
 The builder is in the packs repository, which documents the key it needs. Adding recordings to a
-region that already has a pack means rebuilding and republishing that pack: a station is then
-offered the update on its settings page.
+region that already has a pack means rebuilding and republishing that pack: stations that
+have it install the new build on their next daily check.
 
 One thing to know when installing a pack in a checkout rather than on a station. Both links are
 written under `generated/`, and `SPECIES_RANGE_MAPS_DIR` reads from there, but `EBIRD_DATA_DIR`

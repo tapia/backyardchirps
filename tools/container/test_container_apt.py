@@ -42,6 +42,7 @@ TIMERS = (
     "backyardchirps-update-species.timer",
     "backyardchirps-clip-disk-quota.timer",
     "backyardchirps-check-update.timer",
+    "backyardchirps-update-region-pack.timer",
 )
 
 

@@ -11,7 +11,7 @@ set -e
 
 DAEMONS="backyardchirps-web.service backyardchirps-recorder.service"
 TIMERS="backyardchirps-update-species.timer backyardchirps-clip-disk-quota.timer \
-    backyardchirps-check-update.timer"
+    backyardchirps-check-update.timer backyardchirps-update-region-pack.timer"
 
 case "$1" in
     remove)

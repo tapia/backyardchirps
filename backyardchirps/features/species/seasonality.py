@@ -118,14 +118,9 @@ class SeasonalityPredictor:
 
         return timeline[closest_index]
 
-    def close(self) -> None:
-        for data in self._cache.values():
-            data.raster.close()
-
-        self._cache.clear()
-
 
 _predictor: SeasonalityPredictor | None = None
+_predictor_built_from: tuple[int, int] | None = None
 
 
 def get_yearly_seasonality(
@@ -163,25 +158,35 @@ def get_yearly_seasonality(
     ]
 
 
-def reset_predictor() -> None:
-    """
-    Drop the cached predictor and the raster files it holds open.
-
-    Installing a region pack moves the directory those files come from, and the predictor
-    would go on answering from handles pointing at rasters that are no longer there. The
-    next question builds a new one, which reads whatever the path points at now.
-    """
-    global _predictor
-
-    if _predictor is not None:
-        _predictor.close()
-        _predictor = None
-
-
 def _get_predictor() -> SeasonalityPredictor:
-    global _predictor
+    """
+    The cached predictor, rebuilt when a region pack has been installed since it was made.
 
-    if _predictor is None:
-        _predictor = SeasonalityPredictor(root=settings.EBIRD_DATA_DIR)
+    The install usually happens in another process (the other web worker, or the daily
+    timer), so nobody can tell this one to drop its open rasters. It looks at the directory
+    instead. The old predictor is not closed here, because another thread may still be
+    reading from it: its files close when the last user lets go of it.
+    """
+    global _predictor, _predictor_built_from
 
-    return _predictor
+    current = _directory_identity(Path(settings.EBIRD_DATA_DIR))
+    predictor = _predictor
+    if predictor is None or current != _predictor_built_from:
+        predictor = SeasonalityPredictor(root=settings.EBIRD_DATA_DIR)
+        _predictor = predictor
+        _predictor_built_from = current
+
+    return predictor
+
+
+def _directory_identity(directory: Path) -> tuple[int, int] | None:
+    """
+    What tells one installed pack's rasters from another's, or None when there are none.
+
+    The path cannot: a rebuilt pack is put at the same path as the one it replaces.
+    """
+    try:
+        status = directory.stat()
+    except OSError:
+        return None
+    return status.st_ino, status.st_ctime_ns

@@ -57,10 +57,21 @@ coordinates and it offers the pack for the new point rather than switching on it
 station near the edge of its box would otherwise re-download everything because somebody nudged
 the pin by a few metres.
 
-**Packs are rebuilt from time to time**, to fix data or to carry something new. When the pack
-you have was built on a different date from the one published, the card says so and offers to
-update it. Nothing is downloaded until you press the button, and the pack in use keeps working
-the whole time: it is only replaced once the new one has arrived complete and been checked.
+**Packs are rebuilt from time to time**, to fix data or to carry something new. The
+station looks once a day, a little after 5:00, and installs the new build of the pack it already
+has. The pack in use keeps working the whole time: it is only replaced once the new one has
+arrived complete and been checked. To update without waiting, press the button the card shows when
+a different build is published. To see what the last daily check did:
+
+```bash
+journalctl -u backyardchirps-update-region-pack -n 50 --no-pager
+```
+
+To keep updates manual, turn the timer off. The button still works:
+
+```bash
+sudo systemctl disable --now backyardchirps-update-region-pack.timer
+```
 
 **Downloading takes minutes.** How many depends on how many species live in the box, since a pack
 carries one cropped raster per species. The download runs on the station rather than in the
@@ -74,12 +85,7 @@ journalctl -u backyardchirps-web -n 50 --no-pager
 
 **Switching packs is safe.** Nothing in the database is keyed to a pack: detections reference
 species, and a pack only supplies pictures and probabilities. A switch changes what a species page
-can draw and nothing about your history. Restart the web service afterwards, though, so that both
-of its workers read the new pack rather than the one they already had open:
-
-```bash
-sudo systemctl restart backyardchirps-web
-```
+can draw and nothing about your history. Nothing needs a restart.
 
 **When no pack covers you**, the card names the nearest one, says how far away it is, and links to
 a form asking for a new one. Give it your coordinates above everything else: several requests near
@@ -340,5 +346,5 @@ Everything at once:
 ```bash
 sudo systemctl status nginx backyardchirps-web backyardchirps-recorder \
     backyardchirps-update-species.timer backyardchirps-clip-disk-quota.timer \
-    backyardchirps-check-update.timer
+    backyardchirps-check-update.timer backyardchirps-update-region-pack.timer
 ```

@@ -19,8 +19,9 @@ UNITS_DIR = REPO_ROOT / "packaging" / "systemd"
 SHIPPED_PREFIXES = ("/usr/lib/backyardchirps/bin/", "/opt/backyardchirps/venv/bin/")
 
 # Units nothing outside systemd starts, so they are absent from the sudoers policy on
-# purpose. fetch-models is pulled in by the recorder and started by postinst.
-UNMANAGED_UNITS = {"backyardchirps-fetch-models"}
+# purpose. fetch-models is pulled in by the recorder and started by postinst, and the region
+# pack update belongs to its timer: the settings page installs a pack without systemd.
+UNMANAGED_UNITS = {"backyardchirps-fetch-models", "backyardchirps-update-region-pack"}
 
 # The three that run as root. Everything else on a station runs as the service user; these
 # install packages, restart units and talk to apt, which are all root's work. The web

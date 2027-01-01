@@ -21,7 +21,7 @@ KEEP_BACKUPS=5
 
 DAEMONS="backyardchirps-web.service backyardchirps-recorder.service"
 TIMERS="backyardchirps-update-species.timer backyardchirps-clip-disk-quota.timer \
-    backyardchirps-check-update.timer"
+    backyardchirps-check-update.timer backyardchirps-update-region-pack.timer"
 
 if [ "$1" != configure ]; then
     exit 0

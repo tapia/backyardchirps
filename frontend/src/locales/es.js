@@ -160,7 +160,7 @@ export default {
       lat: 'Latitud',
       regionPack: 'Paquete de región',
       regionPackHint:
-        'Un paquete de región tiene los gráficos de temporada, los mapas de distribución y las grabaciones de referencia de la parte del mundo donde está esta estación. Sin él la web funciona, pero la página de una especie no muestra ninguno de los tres.',
+        'Un paquete de región tiene los gráficos de temporada, los mapas de distribución y las grabaciones de referencia de la parte del mundo donde está esta estación. Sin él la web funciona, pero la página de una especie no muestra ninguno de los tres. Las nuevas versiones del paquete instalado se descargan automáticamente una vez al día.',
       regionPackInstalled: 'Instalado: {name}',
       regionPackCovers: '{name} cubre esta estación.',
       regionPackMiss:

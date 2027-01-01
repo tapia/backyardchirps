@@ -20,7 +20,6 @@ from backyardchirps.features.region_packs.entity import RegionPack
 from backyardchirps.features.region_packs.entity import RegionPackChoice
 from backyardchirps.features.settings.logic import Settings
 from backyardchirps.features.settings.logic import SettingsKey
-from backyardchirps.features.species import seasonality
 from backyardchirps.integrations import region_packs
 
 logger = logging.getLogger(__name__)
@@ -199,13 +198,52 @@ def replace_install(pack: RegionPack) -> None:
     _begin_installing(pack)
 
 
+def update_installed_pack() -> None:
+    """
+    Install the published build of the pack this station already has, when it is a
+    different one. What the daily timer runs.
+
+    It never chooses a pack: a station with none, or one whose pack left the index, is left
+    alone. Different rather than newer, and nothing when either side has no version, which
+    is the same rule the settings page uses to offer an update.
+
+    It runs in the foreground, because the process running it ends when this returns.
+    """
+    installed_version = installed_region_pack_version()
+    if not installed_version:
+        logger.info("No region pack with a version is installed, so there is nothing to update")
+        return
+
+    try:
+        packs = available_packs()
+    except (requests.RequestException, ValueError):
+        logger.warning("Could not read the region pack index from %s", region_packs.INDEX_URL, exc_info=True)
+        return
+
+    installed_id = installed_region_pack_id()
+    published = next((pack for pack in packs if pack.id == installed_id), None)
+    if published is None:
+        logger.warning("Region pack %s is not in the index, so it was left alone", installed_id)
+        return
+    if not published.version or published.version == installed_version:
+        logger.info("Region pack %s %s is up to date", installed_id, installed_version)
+        return
+    if install_status.is_running():
+        logger.info("Another region pack install is running, so the update was left for the next run")
+        return
+
+    logger.info("Updating region pack %s from %s to %s", installed_id, installed_version, published.version)
+    _record_as_running(published)
+    install_the_wanted_pack(published)
+
+
 def install_the_wanted_pack(pack: RegionPack) -> None:
     """
     Install this pack, and then whichever pack the station has been told it wants since.
 
-    What the background thread runs, so nothing may escape it: a thread that raised would
-    leave the status file saying "running" for ever, and the page watching it would never
-    be told anything. Every outcome goes to the status file instead.
+    What the background thread and the daily update run, so nothing may escape it: raising
+    would leave the status file saying "running" for ever, and the page watching it would
+    never be told anything. Every outcome goes to the status file instead.
 
     It loops because the choice can change while a download is running. A thread that
     finds itself fetching a pack nobody wants any more carries on with the one that is
@@ -223,10 +261,14 @@ def _begin_installing(pack: RegionPack) -> None:
     """
     Record the pack as both wanted and running, and put a thread on it.
     """
-    install_status.wanted(pack.id)
-    install_status.started(pack.id, pack.size_bytes)
+    _record_as_running(pack)
     thread = threading.Thread(target=install_the_wanted_pack, args=(pack,), daemon=True, name=f"install-{pack.id}")
     thread.start()
+
+
+def _record_as_running(pack: RegionPack) -> None:
+    install_status.wanted(pack.id)
+    install_status.started(pack.id, pack.size_bytes)
 
 
 def _install_one(pack: RegionPack) -> RegionPack | None:
@@ -377,12 +419,11 @@ def _put_in_place(unpacked: Path, destination: Path) -> None:
 
 def _point_the_station_at(pack_dir: Path) -> None:
     """
-    Move the symlinks the station reads through, then drop the cached rasters.
+    Move the symlinks the station reads through.
 
     Each link is written beside its own place and renamed over it, so a reader never sees
-    a moment with no link at all. seasonality.py keeps a predictor holding open raster
-    files, and those are now the wrong pack's, so it is closed here rather than left to
-    answer from files that have been replaced underneath it.
+    a moment with no link at all. seasonality.py keeps raster files open, and notices by
+    itself that the directory behind the link has changed.
     """
     runtime_dir = Path(settings.SPECIES_RUNTIME_DIR)
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -393,8 +434,6 @@ def _point_the_station_at(pack_dir: Path) -> None:
             logger.warning("Region pack %s has no %s, so that link was left alone", pack_dir.name, name)
             continue
         _replace_link(runtime_dir / name, target)
-
-    seasonality.reset_predictor()
 
 
 def _replace_link(link: Path, target: Path) -> None:

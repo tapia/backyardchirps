@@ -117,6 +117,7 @@ The recorder reads it at startup, so restart it after changing it.
 | `update_species_data` | Downloads a fresh taxonomy, then rebuilds the local species list from GeoModel (daily timer in production) |
 | `download_birdnet3_model` | Fetches the acoustic model and GeoModel when the local copy is missing or no longer the published size |
 | `enforce_clip_disk_quota` | Deletes the oldest clip files when disk usage exceeds the configured percentage |
+| `update_region_pack` | Installs the published build of the region pack already in use, when its version differs (daily timer in production) |
 | `import_update_check` | Stores the answer the privileged update check wrote down, so the UI can say a newer version exists (run by that check, on a daily timer in production) |
 | `show_update_request` | Prints the version an admin asked to install, for the privileged updater to read as root |
 

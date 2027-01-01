@@ -107,7 +107,7 @@ Three packages, which apt installs together:
 Code and data are kept apart on purpose. An update replaces the first and never touches the
 second, so your recordings survive every version.
 
-Two services and three timers run as a dedicated `backyardchirps` user, which has no password
+Two services and four timers run as a dedicated `backyardchirps` user, which has no password
 and no login shell:
 
 | Unit | Does |
@@ -117,6 +117,7 @@ and no login shell:
 | `backyardchirps-update-species.timer` | Rebuilds the station's species list |
 | `backyardchirps-clip-disk-quota.timer` | Deletes old recordings when the disk fills |
 | `backyardchirps-check-update.timer` | Asks once a day whether a newer version exists |
+| `backyardchirps-update-region-pack.timer` | Updates the region pack once a day, when a new build is published |
 
 Check them at any time:
 
